@@ -189,8 +189,28 @@
    * @param {string} requiredRole - 'shipping' | 'stock' | 'boat' | 'admin'
    * @param {function} onAuthenticated - 認証成功時のコールバック (userInfo)
    */
+  // LIFF初期化(スタッフ用)。1回だけ実行し、以降は同じPromiseを返す
+  let staffLiffPromise = null;
+  function ensureLiff(liffId) {
+    if (staffLiffPromise) return staffLiffPromise;
+    if (typeof liff === 'undefined' || !liffId) {
+      return Promise.resolve(false);
+    }
+    staffLiffPromise = Promise.race([
+      liff.init({ liffId: liffId }).then(() => true),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('LINE連携の初期化がタイムアウトしました')), 10000))
+    ]).catch((e) => {
+      console.warn('[ensureLiff] init failed:', e);
+      staffLiffPromise = null; // 次回再試行できるようにする
+      throw e;
+    });
+    return staffLiffPromise;
+  }
+
   async function initStaffAuth(requiredRole, onAuthenticated) {
     staffAuthCallback = onAuthenticated;
+    // LINEログイン前にLIFFを初期化(失敗しても共有コード認証などは使えるよう継続)
+    try { await ensureLiff(KawabataConfig.LIFF_ID_STAFF); } catch (e) {}
 
     // 既にローカルにセッショントークンがあるか確認
     const sessionToken = localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
@@ -335,6 +355,7 @@
       return;
     }
     try {
+      await ensureLiff(KawabataConfig.LIFF_ID_STAFF);
       if (!liff.isLoggedIn()) {
         liff.login({ redirectUri: window.location.href });
         return;
