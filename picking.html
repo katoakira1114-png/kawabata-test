@@ -576,6 +576,22 @@
       renderCurrentView();
     }
 
+    // 読み込み失敗時: 砂時計のままにせず、エラー文と再読み込みボタンを表示(初回表示時のみ)
+    function showLoadError(message) {
+      if (rawOrders && rawOrders.length > 0) return;
+      const html = '<div class="empty-state"><div class="empty-icon">⚠️</div>' +
+        '<div>データを読み込めませんでした</div>' +
+        '<div style="font-size:0.8rem;color:#888;margin:8px 0;word-break:break-all;">' + escapeHtmlSafe(String(message)) + '</div>' +
+        '<button type="button" onclick="fetchPickingData()" style="padding:8px 18px;border:none;border-radius:6px;background:#005bac;color:#fff;font-weight:bold;cursor:pointer;">再読み込み</button></div>';
+      const o = document.getElementById('orders-container');
+      const m = document.getElementById('summary-container');
+      if (o) o.innerHTML = html;
+      if (m) m.innerHTML = html;
+    }
+    function escapeHtmlSafe(t) {
+      return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
     // データ取得
     async function fetchPickingData() {
       const btn = document.getElementById('refresh-btn');
@@ -593,29 +609,16 @@
           document.getElementById('last-sync-label').innerText = `最終同期: ${new Date().toLocaleTimeString('ja-JP')} (60秒毎自動同期)`;
         } else {
           console.warn("Fetch picking data error:", data);
+          showLoadError((data && data.message) || '読み込みに失敗しました');
         }
       } catch (err) {
         console.error("fetchPickingData error:", err);
+        showLoadError((err && err.message) || '通信エラーが発生しました');
       } finally {
         btn.classList.remove('spinning');
       }
     }
 
-          updateStats();
-          renderCurrentView();
-
-          const now = new Date();
-          const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-          document.getElementById('refresh-time-text').innerText = timeStr;
-        } else {
-          console.error("API error:", data.message);
-        }
-      } catch (err) {
-        console.error("fetchPickingData error:", err);
-      } finally {
-        btn.classList.remove('spinning');
-      }
-    }
 
     // 集計バッジ・数値の更新
     function updateStats() {
@@ -881,9 +884,6 @@
           allProductsMaster = data.items;
         }
       } catch (e) {
-        console.warn("loadProductsMaster error:", e);
-      }
-    }
         console.warn("loadProductsMaster error:", e);
       }
     }
