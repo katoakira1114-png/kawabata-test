@@ -31,11 +31,11 @@
 
     // 顧客用 LINE LIFF ID (index.html / request.html)
     // ※13文字目は大文字 "I" / テスト環境は空文字(テスト用LIFF未設定)
-    LIFF_ID_CUSTOMER: IS_PROD_SITE ? "2011871129-P4IflaGc" : "",
+    LIFF_ID_CUSTOMER: IS_PROD_SITE ? "2011871129-P4IflaGc" : "2012844578-E76qlb19",
 
     // 社内スタッフ用 LINE LIFF ID (picking / stock / boat / collect)
     // テスト環境は空文字(テスト用LIFF未設定)
-    LIFF_ID_STAFF: IS_PROD_SITE ? "2011871129-P4IflaGc" : "",
+    LIFF_ID_STAFF: IS_PROD_SITE ? "2011871129-P4IflaGc" : "2012844578-E76qlb19",
 
     // 公式LINEアカウントID
     OFFICIAL_LINE_ID: "@721pyqfn",
