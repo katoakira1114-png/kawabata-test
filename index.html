@@ -1297,9 +1297,10 @@
       const shipText = shipFee > 0 ? '¥' + shipFee.toLocaleString() : '別途確認';
       summaryBox.innerHTML = `
         <div>数量: 計 ${totalCount} 点 / 容積: ${totalVol} vol (約${(totalVol / 1000).toFixed(1)}箱)</div>
-        <div>商品計: ¥${subtotalAmount.toLocaleString()}</div>
-        <div>送料: ${shipText}</div>
-        <div class="total-price">お支払い合計: ¥${(subtotalAmount + shipFee).toLocaleString()} (税込)${hasAsk ? ' + ASK' : ''}</div>
+        <div>小計(税抜): ¥${subtotalAmount.toLocaleString()}</div>
+        <div>送料(税抜): ${shipText}</div>
+        <div>消費税(10%): ¥${Math.floor((subtotalAmount + shipFee) * 0.1).toLocaleString()}</div>
+        <div class="total-price">お支払い合計(税込): ¥${(subtotalAmount + shipFee + Math.floor((subtotalAmount + shipFee) * 0.1)).toLocaleString()}${hasAsk ? ' + ASK' : ''}</div>
       `;
     }
 
