@@ -1,9 +1,8 @@
-.env
-.env.*
-**/.env
-*token*
-*.token
-*secret*
-*api_key*
+# 公開サイトには画面のファイルだけを置く
+*.md
+*.txt
+*.js.bak
+.clasp.json
 .clasprc.json
-__pycache__/
+appsscript.json
+無題.js

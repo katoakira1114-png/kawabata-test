@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file boat.html
   @title 船上注文集計（採集リクエスト連動）
-  @version 2.6.0
-  @lastModified 2026-11-25 07:35:00 JST
-  @modifiedBy Antigravity AI
-  @note セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
+  @version 2.7.0
+  @lastModified 2026-12-11 15:00:00 JST
+  @modifiedBy Claude
+  @note v2.7.0: collect.html を統合（採集完了の入力は boat.html に一本化）。品目ごとのステータス（payload: requestId/id/rowNumber/status/clientTs/species）、stale は表示を現在値に合わせ not_found はキューから外してお知らせ、完了直後に6秒の「元に戻す」トースト、送信キューを1キュー(kawabata_collect_sync_queue_v1)に統一（旧collect・旧boatキューを起動時に統合、同一品目は新しいclientTsの1件）、起動時/online/30秒ごとに自動送信（二重送信防止・認証エラー時は保持）、onclick文字列埋め込みを data-* 委譲に変更しescapeHtml漏れを解消、タップ領域48px以上、本番モードで見本データを出さない/検証用リセットはモック時のみ表示、initStaffAuthコールバック二重呼び出し対策。 セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -168,7 +168,9 @@
       display: flex;
       align-items: center;
       gap: 4px;
-      min-height: 40px;
+      min-height: var(--touch-min);
+      min-width: var(--touch-min);
+      justify-content: center;
       transition: all 0.15s ease;
       touch-action: manipulation;
     }
@@ -429,8 +431,8 @@
       background: var(--surface-card);
       border: 1px solid var(--border);
       color: var(--text-sub);
-      width: 26px;
-      height: 26px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -469,12 +471,13 @@
     }
 
     .chip-btn {
-      padding: 6px 12px;
+      min-height: var(--touch-min);
+      padding: 6px 14px;
       background: var(--surface);
       border: 1.5px solid var(--border);
       color: var(--text-sub);
       border-radius: 20px;
-      font-size: 0.82rem;
+      font-size: 0.95rem;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
@@ -503,12 +506,15 @@
     }
 
     .tool-btn {
+      min-height: var(--touch-min);
+      min-width: var(--touch-min);
+      justify-content: center;
       padding: 6px 10px;
       background: var(--surface-card);
       border: 1.5px solid var(--border);
       color: var(--text-main);
       border-radius: 8px;
-      font-size: 0.8rem;
+      font-size: 0.9rem;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
@@ -840,7 +846,9 @@
       gap: 4px;
       touch-action: manipulation;
       white-space: nowrap;
-      min-height: 40px;
+      min-height: var(--touch-min);
+      min-width: 88px;
+      justify-content: center;
       transition: all 0.15s ease;
     }
 
@@ -1181,7 +1189,7 @@
       opacity: 0;
       pointer-events: none;
       transition: all 0.25s ease;
-      white-space: nowrap;
+      white-space: normal;
       max-width: 90vw;
       text-align: center;
     }
@@ -1196,6 +1204,32 @@
       color: #fff;
       border-color: #000;
     }
+
+    /* 検証用ボタンはモックデータ中だけ表示（本番で押し間違えない） */
+    .mock-only { display: none !important; }
+    body.mock-mode .mock-only { display: flex !important; }
+
+    /* データソース表示は押しやすく（見た目の高さは変えない） */
+    #data-source-pill { padding: 14px 6px; margin: -14px 0; display: inline-block; }
+
+    .queue-resend-btn {
+      background: rgba(0, 0, 0, 0.35);
+      color: #fff;
+      border: 1.5px solid #fff;
+      padding: 8px 14px;
+      min-height: 48px;
+      min-width: 48px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 900;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* 取り消しトースト（common.js の showToast）を下部バーの上に出し、文字とボタンを大きく */
+    #kawabata-toast-box { bottom: 92px !important; }
+    #kawabata-toast-box > div { font-size: 17px !important; padding: 12px 14px !important; }
+    #kawabata-toast-box button { min-height: 56px !important; min-width: 96px !important; font-size: 18px !important; padding: 12px 18px !important; }
 
     /* 回転アニメーション */
     .spin {
@@ -1251,7 +1285,7 @@
     <!-- オフライン未送信キュー通知バー -->
     <div id="offline-queue-banner" class="offline-queue-bar hidden">
       <span id="offline-queue-text">⚠️ 未送信の更新: 0件（電波復帰時に自動送信）</span>
-      <button onclick="processSyncQueue()" style="background:rgba(0,0,0,0.3); color:#fff; border:none; padding:2px 8px; border-radius:4px; font-weight:bold; cursor:pointer;">今すぐ再送</button>
+      <button type="button" data-act="resync" class="queue-resend-btn">今すぐ再送</button>
     </div>
   </div>
 
@@ -1343,7 +1377,7 @@
     <button type="button" class="bottom-action-btn" onclick="window.scrollTo({top:0, behavior:'smooth'})">
       ⬆ 上部
     </button>
-    <button type="button" class="bottom-action-btn" onclick="resetAllStatusForTest()" style="color:#f87171; border-color:#991b1b;" title="検証用：全件を未対応に戻す">
+    <button type="button" class="bottom-action-btn mock-only" onclick="resetAllStatusForTest()" style="color:#f87171; border-color:#991b1b;" title="検証用：全件を未対応に戻す">
       🔄 リセット
     </button>
   </div>
@@ -1369,11 +1403,18 @@
 
     // ローカルストレージキー
     const STORAGE_KEY_REQUESTS = "kawabata_boat_requests_data_v3";
-    const STORAGE_KEY_QUEUE = "kawabata_boat_sync_queue_v3";
+    // 送信キューは1つのキーに統一（旧 collect.html と同じキー）。旧 boat.html のキューは起動時に吸い上げて削除する。
+    const STORAGE_KEY_QUEUE = (Kawabata.Config.STORAGE_KEYS && Kawabata.Config.STORAGE_KEYS.COLLECT_QUEUE) || 'kawabata_collect_sync_queue_v1';
+    const LEGACY_BOAT_QUEUE_KEY = "kawabata_boat_sync_queue_v3";
     const STORAGE_KEY_SUNLIGHT = "kawabata_boat_sunlight_mode";
     const STORAGE_KEY_DATASOURCE = "kawabata_boat_datasource_mode_v3"; // 'live' or 'mock'
     const STORAGE_KEY_SHOW_COMPLETED = "kawabata_boat_show_completed";
     const STORAGE_KEY_LAST_SYNC = "kawabata_boat_last_sync_time";
+
+    const STATUS_DONE = '採集完了';
+    const STATUS_UNDONE = '未対応';
+    const SYNC_INTERVAL_MS = 30000;
+    const UNDO_TOAST_MS = 6000;
 
     // ==========================================
     // 2. 実シートに基づく動作確認用初期モックデータ（採集リクエスト仕様）
@@ -1456,6 +1497,7 @@
       }
     ];
 
+
     // ==========================================
     // 3. アプリケーション状態変数
     // ==========================================
@@ -1469,12 +1511,20 @@
     let currentSortOrder = 'count_desc'; // 'count_desc' or 'name_asc'
     let expandedProductMap = new Set(); // 展開中の商品名（正規化キー）
 
+    let isSyncing = false;          // 送信中の二重実行防止
+    let isFetching = false;         // 取得中の二重実行防止
+    let authBlocked = false;        // 認証切れでキューを保留中
+    let lastClientTs = 0;           // clientTs を端末内で単調増加にする
+    let syncTimer = null;
+    const localOps = new Map();     // 品目ID -> {status, clientTs}（端末で行った最新操作。取得データに負けないため）
+    let openUndoToasts = [];
+
     // ==========================================
     // 4. 生体名正規化エンジン（表記揺れの吸収）
     // ==========================================
     function normalizeSpeciesName(name) {
       if (!name) return "未指定生体";
-      let n = name.trim();
+      let n = String(name).replace(/　/g, ' ').trim();
       // スカシテンジクダイ ⇄ スカシテンジク
       if (n === "スカシテンジクダイ" || n === "スカシテンジク") return "スカシテンジク";
       // ネオンテンジクダイ ⇄ ネオンテンジク
@@ -1484,6 +1534,10 @@
       // マンジュウイシモチ
       if (n === "マンジュウイシモチ" || n === "マンジュウ") return "マンジュウイシモチ";
       return n;
+    }
+
+    function escapeHtml(str) {
+      return Kawabata.escapeHtml(str);
     }
 
     // ==========================================
@@ -1514,11 +1568,15 @@
       // 4. キャッシュデータ読み込み
       loadRequestsFromCache();
 
-      // 5. ネットワーク監視＆オフライン送信キュー
+      // 5. タップ操作（イベント委譲：再描画しても二重登録されない）
+      setupClickDelegation();
+
+      // 6. ネットワーク監視＆オフライン送信キュー（旧キューの統合もここで行う）
+      getSyncQueue();
       setupNetworkMonitor();
       updateQueueBanner();
 
-      // 6. UI描画
+      // 7. UI描画
       renderCategoryChips();
       renderAll();
 
@@ -1528,29 +1586,50 @@
         document.getElementById('last-updated-text').innerText = `最終更新: ${lastSync}`;
       }
 
-      // 7. 社内スタッフ認証 (boat権限以上)
-      Kawabata.initStaffAuth('boat', (staffInfo) => {
-        console.log("[Boat] Staff authenticated:", staffInfo);
-        if (dataSource === 'live' && navigator.onLine) {
-          fetchRequests(true);
-        }
-      });
+      // 8. 社内スタッフ認証 (boat権限以上)
+      // callback は再ログイン後にもう一度呼ばれることがある。ここでは登録済みの仕組みには触らず、
+      // 「送信→取得」だけを行う（どちらも実行中なら二重に走らない）。
+      Kawabata.initStaffAuth('boat', onStaffReady);
     });
+
+    async function onStaffReady(staffInfo) {
+      console.log("[Boat] Staff authenticated:", staffInfo);
+      if (dataSource !== 'live' || !navigator.onLine) return;
+      authBlocked = false;
+      await processSyncQueue('auth');
+      await fetchRequests(true);
+    }
 
     // ==========================================
     // 6. キャッシュ＆ローカルストレージ管理
     // ==========================================
+    function normalizeRequestItem(r) {
+      const o = Object.assign({}, r);
+      o.qty = Number(o.qty) || 1;
+      o.rowNumber = Number(o.rowNumber) || 0;
+      o.updatedAt = Number(o.updatedAt) || 0;
+      o.status = o.status || STATUS_UNDONE;
+      ['id', 'requestId', 'storeName', 'species', 'category', 'size', 'unit', 'phone', 'date', 'notes'].forEach(k => {
+        o[k] = (o[k] === null || o[k] === undefined) ? '' : String(o[k]);
+      });
+      return o;
+    }
+
     function loadRequestsFromCache() {
+      const mockCopy = () => JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS));
       try {
         const raw = localStorage.getItem(STORAGE_KEY_REQUESTS);
         if (raw) {
-          requestsData = JSON.parse(raw);
-        } else {
-          requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS));
+          requestsData = JSON.parse(raw).map(normalizeRequestItem);
+        } else if (dataSource === 'mock') {
+          requestsData = mockCopy().map(normalizeRequestItem);
           saveRequestsToCache();
+        } else {
+          // 本番モードでキャッシュが無いときに見本データを出すと、実在しない品目を完了にしてしまう。空で始める。
+          requestsData = [];
         }
       } catch (e) {
-        requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS));
+        requestsData = (dataSource === 'mock') ? mockCopy().map(normalizeRequestItem) : [];
       }
     }
 
@@ -1570,7 +1649,7 @@
     }
 
     // ==========================================
-    // 7. オフライン＆ネットワーク監視ロジック
+    // 7. オフライン＆ネットワーク監視ロジック／送信キュー
     // ==========================================
     function setupNetworkMonitor() {
       const netDot = document.getElementById('net-dot');
@@ -1580,33 +1659,107 @@
         if (navigator.onLine) {
           netDot.className = 'net-dot';
           netText.innerText = 'オンライン';
-          processSyncQueue();
+          processSyncQueue('online');
         } else {
           netDot.className = 'net-dot offline';
           netText.innerText = 'オフライン(圏外キャッシュ)';
-          showToast('📡 電波圏外：保存済みキャッシュで作業継続できます');
+          showToast('📡 電波圏外：記録は端末に保存され、電波が戻ると自動送信します');
         }
+        updateQueueBanner();
       }
 
       window.addEventListener('online', updateStatus);
       window.addEventListener('offline', updateStatus);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) processSyncQueue('visible');
+      });
+      // 定期送信（30秒）。多重にタイマーを作らない
+      if (!syncTimer) {
+        syncTimer = setInterval(() => processSyncQueue('timer'), SYNC_INTERVAL_MS);
+      }
       updateStatus();
     }
 
-    function getSyncQueue() {
+    // キュー1件の形を揃える（旧 collect.html / 旧 boat.html の形式も受け付ける）
+    function normalizeQueueEntry(q) {
+      if (!q || !q.id) return null;
+      let ts = Number(q.clientTs);
+      if (!isFinite(ts) || ts <= 0) {
+        // 旧キューは timestamp(ISO文字列) を持つ
+        ts = Date.parse(q.timestamp || q.updatedAt || '');
+      }
+      if (!isFinite(ts) || ts < 0) ts = 0;
+      const id = String(q.id);
+      return {
+        id: id,
+        requestId: q.requestId ? String(q.requestId) : id.replace(/-\d+$/, ''),
+        rowNumber: Number(q.rowNumber) || 0,
+        status: String(q.status || STATUS_UNDONE),
+        clientTs: ts,
+        species: q.species ? String(q.species) : ''
+      };
+    }
+
+    // 同じ品目IDは clientTs が新しい1件だけ残す
+    function mergeQueueEntries(list) {
+      const map = new Map();
+      list.forEach(raw => {
+        const e = normalizeQueueEntry(raw);
+        if (!e) return;
+        const cur = map.get(e.id);
+        if (!cur || e.clientTs >= cur.clientTs) {
+          if (cur && !e.rowNumber) e.rowNumber = cur.rowNumber;
+          map.set(e.id, e);
+        }
+      });
+      return Array.from(map.values());
+    }
+
+    function readRawQueue(key) {
       try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY_QUEUE) || '[]');
+        const v = JSON.parse(localStorage.getItem(key) || '[]');
+        return Array.isArray(v) ? v : [];
       } catch (e) {
         return [];
       }
     }
 
+    function saveSyncQueue(queue) {
+      try {
+        localStorage.setItem(STORAGE_KEY_QUEUE, JSON.stringify(queue));
+      } catch (e) {
+        console.warn('Failed to save sync queue:', e);
+        Kawabata.showToast('端末の保存領域がいっぱいで、未送信の記録を保存できませんでした', { type: 'error' });
+      }
+    }
+
+    // 統一キューを読む。旧 boat キューが残っていれば統合して削除する
+    function getSyncQueue() {
+      const main = readRawQueue(STORAGE_KEY_QUEUE);
+      let legacyRaw = null;
+      try { legacyRaw = localStorage.getItem(LEGACY_BOAT_QUEUE_KEY); } catch (e) {}
+      if (legacyRaw === null) return mergeQueueEntries(main);
+
+      const merged = mergeQueueEntries(main.concat(readRawQueue(LEGACY_BOAT_QUEUE_KEY)));
+      saveSyncQueue(merged);
+      try { localStorage.removeItem(LEGACY_BOAT_QUEUE_KEY); } catch (e) {}
+      return merged;
+    }
+
     function addToSyncQueue(item) {
       const queue = getSyncQueue();
-      const filtered = queue.filter(q => q.id !== item.id);
-      filtered.push(item);
-      localStorage.setItem(STORAGE_KEY_QUEUE, JSON.stringify(filtered));
+      const cur = queue.find(q => q.id === item.id);
+      if (cur && cur.clientTs > item.clientTs) return; // すでにもっと新しい操作がある
+      const next = mergeQueueEntries(queue.filter(q => q.id !== item.id).concat([item]));
+      saveSyncQueue(next);
       updateQueueBanner();
+    }
+
+    // 送ったのと同じ操作のときだけキューから外す（送信中に新しい操作が入っていたら残す）
+    function removeFromSyncQueue(id, clientTs) {
+      const queue = getSyncQueue();
+      const next = queue.filter(q => !(q.id === id && q.clientTs <= clientTs));
+      if (next.length !== queue.length) saveSyncQueue(next);
     }
 
     function updateQueueBanner() {
@@ -1615,46 +1768,119 @@
       const queue = getSyncQueue();
       if (queue.length > 0) {
         banner.classList.remove('hidden');
-        text.innerText = `⚠️ 未送信の更新: ${queue.length}件（電波復帰時に自動送信）`;
+        if (authBlocked) {
+          text.innerText = `🔐 ログインが必要です：未送信 ${queue.length}件は端末に保管中`;
+        } else if (isSyncing && navigator.onLine) {
+          text.innerText = `⏳ 送信中: ${queue.length}件`;
+        } else {
+          text.innerText = `⚠️ 未送信の更新: ${queue.length}件（電波復帰時に自動送信）`;
+        }
       } else {
         banner.classList.add('hidden');
       }
     }
 
-    async function processSyncQueue() {
-      if (!navigator.onLine || dataSource === 'mock') return;
-      const queue = getSyncQueue();
-      if (queue.length === 0) return;
+    function isAuthError(res) {
+      return !!res && res.status === 'error' && (res.code === 'AUTH_REQUIRED' || res.code === 'SESSION_EXPIRED');
+    }
 
-      console.log(`[SyncQueue] 未送信キュー ${queue.length}件を同期開始...`);
-      showToast(`🔄 電波復帰：未送信 ${queue.length}件をGASへ送信中...`);
+    /**
+     * キューを古い順に送信。reason: 'tap'|'manual'|'auth' はログイン誘導あり、それ以外はバックグラウンド(静か)
+     * 結果: success=キューから外す / stale=外して表示を現在値に合わせる / not_found=外してトースト /
+     *       認証エラー=キューを残して中断 / その他エラー・通信失敗=残す
+     */
+    async function processSyncQueue(reason) {
+      if (reason === undefined || reason === null || typeof reason !== 'string') reason = 'manual'; // ボタンのclickイベント等
+      if (isSyncing) return;
+      if (!navigator.onLine || dataSource === 'mock') { updateQueueBanner(); return; }
+      if (getSyncQueue().length === 0) { updateQueueBanner(); return; }
 
-      const remaining = [];
-      for (const item of queue) {
-        try {
-          const result = await Kawabata.apiCall('updateRequestStatus', {
-            id: item.id,
-            requestId: item.requestId,
-            rowNumber: item.rowNumber,
-            status: item.status,
-            updatedAt: item.timestamp
-          }, { auth: 'staff' });
-
-          if (result.status !== 'success' && result.status !== 'not_found') {
-            remaining.push(item);
-          }
-        } catch (err) {
-          remaining.push(item);
-        }
-      }
-
-      localStorage.setItem(STORAGE_KEY_QUEUE, JSON.stringify(remaining));
+      const quiet = !(reason === 'tap' || reason === 'manual' || reason === 'auth');
+      isSyncing = true;
       updateQueueBanner();
 
-      if (remaining.length === 0) {
-        showToast('✅ 全てのステータス更新をスプレッドシートへ同期完了！');
-      } else {
-        showToast(`一部の送信が保留されました (残り ${remaining.length}件)`);
+      const attempted = new Map(); // 今回すでに送った id -> clientTs
+      let staleCount = 0;
+      let notFoundNames = [];
+      let sentOk = 0;
+      let halted = false;
+
+      try {
+        while (!halted) {
+          const todo = getSyncQueue()
+            .filter(q => attempted.get(q.id) !== q.clientTs)
+            .sort((a, b) => a.clientTs - b.clientTs);
+          if (todo.length === 0) break;
+
+          for (const item of todo) {
+            attempted.set(item.id, item.clientTs);
+            const local = requestsData.find(r => r.id === item.id);
+            const payload = {
+              requestId: item.requestId,
+              id: item.id,
+              rowNumber: item.rowNumber || (local && local.rowNumber) || 0,
+              status: item.status,
+              clientTs: item.clientTs,
+              species: item.species || (local && local.species) || ''
+            };
+
+            let res;
+            try {
+              res = await Kawabata.apiCall('updateRequestStatus', payload, { auth: 'staff', silentAuth: quiet, timeout: 15000 });
+            } catch (err) {
+              console.warn('[SyncQueue] 通信失敗。キューに残します:', err);
+              halted = true; // 圏外・低速：残りも失敗するので中断
+              break;
+            }
+
+            if (isAuthError(res)) {
+              authBlocked = true;
+              halted = true; // キューは消さない
+              break;
+            }
+
+            if (res && res.status === 'success') {
+              sentOk++;
+              removeFromSyncQueue(item.id, item.clientTs);
+            } else if (res && res.status === 'stale') {
+              // エラーではない：サーバーの現在値に表示を合わせる
+              removeFromSyncQueue(item.id, item.clientTs);
+              const newer = getSyncQueue().find(q => q.id === item.id);
+              if (local && !newer && res.currentStatus) {
+                local.status = res.currentStatus;
+                local.updatedAt = Number(res.updatedAt) || local.updatedAt;
+                localOps.delete(item.id);
+                staleCount++;
+              }
+            } else if (res && (res.status === 'not_found' || (res.status === 'error' && res.code === 'NOT_FOUND'))) {
+              removeFromSyncQueue(item.id, item.clientTs);
+              notFoundNames.push(item.species || (local && local.species) || item.id);
+            } else {
+              // SERVER_ERROR / RATE_LIMITED / IN_PROGRESS / CONFLICT など：残して次回再送
+              console.warn('[SyncQueue] 保留:', item.id, res);
+            }
+          }
+        }
+        if (sentOk > 0) authBlocked = false;
+      } finally {
+        isSyncing = false;
+      }
+
+      if (staleCount > 0) {
+        saveRequestsToCache();
+        renderAll();
+        showToast(`🔄 他の端末の操作が新しかったため、${staleCount}件の表示を最新に合わせました`);
+      }
+      if (notFoundNames.length > 0) {
+        Kawabata.showToast(`シートに見つからない品目があり、送信待ちから外しました: ${notFoundNames.slice(0, 3).join('、')}${notFoundNames.length > 3 ? ' ほか' : ''}`, { type: 'error', duration: 8000 });
+      }
+      updateQueueBanner();
+
+      const remaining = getSyncQueue().length;
+      if (sentOk > 0 && remaining === 0 && reason !== 'tap') {
+        showToast('✅ 未送信の記録をすべて送信しました');
+      } else if (remaining > 0 && (reason === 'manual') && !authBlocked) {
+        showToast(`一部の送信が保留されました (残り ${remaining}件)`);
       }
     }
 
@@ -1662,6 +1888,7 @@
     // 8. データ取得処理（採集リクエストシート連携）
     // ==========================================
     async function fetchRequests(silent = false) {
+      if (isFetching) return;
       const refreshIcon = document.getElementById('refresh-icon');
       refreshIcon.classList.add('spin');
 
@@ -1681,42 +1908,57 @@
         return;
       }
 
+      isFetching = true;
       try {
         const data = await Kawabata.apiCall('getSpecimenRequests', {}, { auth: 'staff' });
 
         if (data && data.requests && Array.isArray(data.requests)) {
-          // 未送信キューの状態を保持して上書き防止
-          const queue = getSyncQueue();
-          const queuedMap = new Map(queue.map(q => [q.id, q.status]));
+          // 端末で行った操作（未送信キュー＋直近の操作）が、サーバーの値より新しければ端末側を優先する
+          const pending = new Map();
+          getSyncQueue().forEach(q => pending.set(q.id, { status: q.status, clientTs: q.clientTs }));
+          localOps.forEach((op, id) => {
+            const cur = pending.get(id);
+            if (!cur || op.clientTs >= cur.clientTs) pending.set(id, op);
+          });
 
-          requestsData = data.requests.map((item, idx) => ({
-            id: item.id || `REQ-${item.requestId || idx}-${idx}`,
-            requestId: item.requestId || '',
-            rowNumber: item.rowNumber || 0,
-            date: item.date || '本日',
-            storeName: item.storeName || item.customerName || '名称未設定店',
-            phone: item.phone ? String(item.phone).replace(/^\*/, '') : '',
-            species: item.species || item.name || '生体',
-            category: item.category || '海水魚',
-            size: item.size || '規格なし',
-            qty: Number(item.qty || item.quantity) || 1,
-            unit: item.unit || '匹',
-            status: queuedMap.has(item.id) ? queuedMap.get(item.id) : (item.status || '新規受付'),
-            notes: item.notes || ''
-          }));
+          requestsData = data.requests.map((item, idx) => {
+            const id = item.id || `${item.requestId || 'REQ'}-${idx + 1}`;
+            const serverTs = Number(item.updatedAt) || 0;
+            const op = pending.get(id);
+            const useLocal = op && op.clientTs >= serverTs;
+            return normalizeRequestItem({
+              id: id,
+              requestId: item.requestId || '',
+              rowNumber: item.rowNumber || 0,
+              date: item.date || '本日',
+              storeName: item.storeName || item.customerName || '名称未設定店',
+              phone: item.phone ? String(item.phone).replace(/^\*/, '') : '',
+              species: item.species || item.name || '生体',
+              category: item.category || '海水魚',
+              size: item.size || '規格なし',
+              qty: Number(item.qty || item.quantity) || 1,
+              unit: item.unit || '匹',
+              status: useLocal ? op.status : (item.status || STATUS_UNDONE),
+              updatedAt: useLocal ? op.clientTs : serverTs,
+              notes: item.notes || ''
+            });
+          });
 
           saveRequestsToCache();
           updateLastSyncTime();
           renderCategoryChips();
           renderAll();
           if (!silent) showToast(`✅ 採集リクエストシートから${requestsData.length}件を受信しました`);
+        } else if (isAuthError(data)) {
+          if (!silent) showToast('🔐 ログインが必要です。キャッシュを表示します');
         } else {
-          if (!silent) showToast('データ形式が異なります。キャッシュを表示します');
+          if (!silent) showToast((data && data.message) ? `⚠️ ${data.message}` : 'データ形式が異なります。キャッシュを表示します');
         }
       } catch (err) {
         console.warn('Live fetch error:', err);
         if (!silent) showToast('⚠️ 取得エラー。保存済みキャッシュを表示中');
       } finally {
+        isFetching = false;
         refreshIcon.classList.remove('spin');
       }
     }
@@ -1724,96 +1966,115 @@
     // ==========================================
     // 9. ワンタップステータス更新処理（楽観的UI）
     // ==========================================
-    async function toggleItemStatus(itemId) {
-      const target = requestsData.find(r => r.id === itemId);
-      if (!target) return;
+    // 操作時刻は端末内で必ず増えるようにする（完了→元に戻すを同じミリ秒で押しても順序が崩れない）
+    function nextClientTs() {
+      lastClientTs = Math.max(Date.now(), lastClientTs + 1);
+      return lastClientTs;
+    }
 
-      const prevStatus = target.status;
-      const newStatus = (prevStatus === '採集完了') ? '新規受付' : '採集完了';
-      target.status = newStatus;
-
-      // 1. 【楽観的UI更新】待ち時間0msで即時画面更新
-      saveRequestsToCache();
-      renderAll();
-
-      // 触覚フィードバック（波揺れでも手応えを実感）
-      if (navigator.vibrate) {
-        navigator.vibrate(newStatus === '採集完了' ? [25, 40, 25] : 15);
-      }
-
-      if (newStatus === '採集完了') {
-        showToast(`🐟「${target.species}」を採集完了にしました！`);
-      } else {
-        showToast(`↩️「${target.species}」を未対応に戻しました`);
-      }
-
-      if (dataSource === 'mock') return;
-
-      // 2. GAS Web APIへPOST同期
-      const payload = {
-        id: target.id,
-        requestId: target.requestId,
-        rowNumber: target.rowNumber,
-        species: target.species,
-        status: newStatus,
-        timestamp: new Date().toISOString()
-      };
-
-      if (!navigator.onLine) {
-        addToSyncQueue(payload);
-        return;
-      }
-
-      try {
-        const result = await Kawabata.apiCall('updateRequestStatus', payload, { auth: 'staff' });
-        if (result.status !== 'success' && result.status !== 'not_found') {
-          throw new Error(result.message || '更新エラー');
-        }
-      } catch (err) {
-        console.warn('[Sync Failed] オフラインキューに退避:', err);
-        addToSyncQueue(payload);
+    // 1品目の状態を変える。画面・キャッシュは呼び出し側がまとめて更新する。
+    // 同じリクエストの他の品目には触れない。
+    function applyItemStatus(item, newStatus) {
+      const ts = nextClientTs();
+      item.status = newStatus;
+      item.updatedAt = ts;
+      localOps.set(item.id, { status: newStatus, clientTs: ts });
+      if (dataSource !== 'mock') {
+        addToSyncQueue({
+          id: item.id,
+          requestId: item.requestId,
+          rowNumber: item.rowNumber,
+          status: newStatus,
+          clientTs: ts,
+          species: item.species
+        });
       }
     }
 
-    // 店舗全体の全生体を一括「採集完了」または「未完了に戻す」
-    async function toggleStoreAllStatus(storeName) {
-      const storeItems = requestsData.filter(r => r.storeName === storeName);
-      if (storeItems.length === 0) return;
-
-      const allCompleted = storeItems.every(r => r.status === '採集完了');
-      const targetNewStatus = allCompleted ? '新規受付' : '採集完了';
-
-      storeItems.forEach(it => {
-        it.status = targetNewStatus;
-      });
-
+    // 変更後、0msで再描画→バイブ→バックグラウンド送信
+    function commitStatusChanges(vibratePattern) {
       saveRequestsToCache();
       renderAll();
+      if (navigator.vibrate && vibratePattern) navigator.vibrate(vibratePattern);
+      updateQueueBanner();
+      processSyncQueue('tap');
+    }
 
-      if (navigator.vibrate) navigator.vibrate(targetNewStatus === '採集完了' ? [30, 50, 30] : 20);
-      showToast(targetNewStatus === '採集完了' ? `🏢「${storeName}」の全生体を採集完了にしました` : `↩️「${storeName}」を未対応に戻しました`);
+    function closeOldUndoToasts() {
+      openUndoToasts = openUndoToasts.filter(t => !t.closedFlag);
+      while (openUndoToasts.length >= 3) {
+        const old = openUndoToasts.shift();
+        try { old.handle.close(); } catch (e) {}
+      }
+    }
 
-      if (dataSource === 'mock') return;
-
-      // 各アイテムのステータス更新をPOSTまたはキューに格納
-      storeItems.forEach(it => {
-        const payload = {
-          id: it.id,
-          requestId: it.requestId,
-          rowNumber: it.rowNumber,
-          species: it.species,
-          status: targetNewStatus,
-          timestamp: new Date().toISOString()
-        };
-        if (!navigator.onLine) {
-          addToSyncQueue(payload);
-        } else {
-          Kawabata.apiCall('updateRequestStatus', payload, { auth: 'staff' }).catch(err => {
-            console.warn('Batch status update failed, queuing:', err);
-            addToSyncQueue(payload);
-          });
+    // 「◯◯ を採集完了にしました」＋大きな「元に戻す」
+    function showCompletedToast(label, itemIds) {
+      closeOldUndoToasts();
+      const rec = { handle: null, closedFlag: false };
+      rec.handle = Kawabata.showToast(`${label} を採集完了にしました`, {
+        type: 'success',
+        duration: UNDO_TOAST_MS,
+        actionLabel: '元に戻す',
+        onAction: () => {
+          rec.closedFlag = true;
+          undoCompletion(itemIds);
         }
       });
+      openUndoToasts.push(rec);
+      setTimeout(() => { rec.closedFlag = true; }, UNDO_TOAST_MS + 200);
+    }
+
+    // 元に戻す：新しい clientTs で「未対応」を送る（オフラインならキューへ）
+    function undoCompletion(itemIds) {
+      let n = 0;
+      itemIds.forEach(id => {
+        const it = requestsData.find(r => r.id === id);
+        if (it && it.status === STATUS_DONE) {
+          applyItemStatus(it, STATUS_UNDONE);
+          n++;
+        }
+      });
+      if (n === 0) return;
+      commitStatusChanges(15);
+      showToast('↩️ 元に戻しました');
+    }
+
+    function toggleItemStatus(itemId) {
+      const target = requestsData.find(r => r.id === itemId);
+      if (!target) return;
+
+      if (target.status === STATUS_DONE) {
+        // 完了済み → 未対応へ（誤タップで戻す場合は再度タップすれば完了にできる）
+        applyItemStatus(target, STATUS_UNDONE);
+        commitStatusChanges(15);
+        showToast(`↩️「${target.species}」を未対応に戻しました`);
+      } else {
+        applyItemStatus(target, STATUS_DONE);
+        commitStatusChanges([25, 40, 25]);
+        showCompletedToast(target.species, [target.id]);
+      }
+    }
+
+    // 店舗全体の全生体を一括「採集完了」または「未対応に戻す」（品目ごとに別々の操作として記録）
+    function toggleStoreAllStatus(storeName) {
+      const storeItems = requestsData.filter(r => (r.storeName || '名称未設定店') === storeName);
+      if (storeItems.length === 0) return;
+
+      const allCompleted = storeItems.every(r => r.status === STATUS_DONE);
+      if (allCompleted) {
+        storeItems.forEach(it => applyItemStatus(it, STATUS_UNDONE));
+        commitStatusChanges(20);
+        showToast(`↩️「${storeName}」を未対応に戻しました`);
+        return;
+      }
+
+      // 「見送り」にした品目を勝手に完了にしない
+      const targets = storeItems.filter(it => it.status !== STATUS_DONE && it.status !== '見送り');
+      if (targets.length === 0) return;
+      targets.forEach(it => applyItemStatus(it, STATUS_DONE));
+      commitStatusChanges([30, 50, 30]);
+      showCompletedToast(`${storeName}（${targets.length}品目）`, targets.map(t => t.id));
     }
 
     // ==========================================
@@ -1864,6 +2125,7 @@
           unit: item.unit,
           date: item.date,
           notes: item.notes,
+          status: item.status,
           isCompleted: isDone
         });
       });
@@ -1992,8 +2254,8 @@
         const nameNote = otherNames.length > 0 ? `(${otherNames.join(', ')}含む)` : '';
 
         html += `
-          <div class="product-group-card ${isExpanded ? 'expanded' : ''} ${isAllDone ? 'completed' : ''}" id="prod-card-${encodeURIComponent(p.name)}">
-            <div class="product-card-header" onclick="toggleProductExpand('${escapeJs(p.name)}')">
+          <div class="product-group-card ${isExpanded ? 'expanded' : ''} ${isAllDone ? 'completed' : ''}" id="prod-card-${escapeHtml(encodeURIComponent(p.name))}">
+            <div class="product-card-header" data-act="expand" data-name="${escapeHtml(p.name)}">
               <div class="prod-main-info">
                 <span class="prod-category-tag">${escapeHtml(p.category)}</span>
                 <div class="prod-name">
@@ -2034,13 +2296,14 @@
                       <span>📏 規格: <strong>${escapeHtml(b.size)}</strong></span>
                       <span>⏱ ${escapeHtml(b.date)}</span>
                     </div>
+                    ${statusBadge(b.status)}
                     ${b.notes ? `<div style="font-size:0.75rem; color:var(--accent); font-weight:800; margin-top:2px;">💬 ${escapeHtml(b.notes)}</div>` : ''}
                   </div>
                   <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px; shrink:0;">
                     <div style="font-size:1.1rem; font-weight:900; color:${b.isCompleted ? 'var(--text-sub)' : 'var(--primary)'};">
-                      ${b.qty} <span style="font-size:0.75rem;">${escapeHtml(b.unit)}</span>
+                      ${Number(b.qty)} <span style="font-size:0.75rem;">${escapeHtml(b.unit)}</span>
                     </div>
-                    <button type="button" class="btn-item-toggle ${b.isCompleted ? 'done' : ''}" onclick="toggleItemStatus('${escapeJs(b.id)}')">
+                    <button type="button" class="btn-item-toggle ${b.isCompleted ? 'done' : ''}" data-act="item" data-id="${escapeHtml(b.id)}">
                       ${b.isCompleted ? '✓ 完了済' : '採集完了'}
                     </button>
                   </div>
@@ -2099,12 +2362,12 @@
                 <div class="store-meta-line">
                   ${s.phone ? `<a href="tel:${escapeHtml(s.phone)}" class="store-phone-link">📞 ${escapeHtml(s.phone)}</a>` : ''}
                   <span>⏱ ${escapeHtml(s.date || '本日')}</span>
-                  <span>📦 計 ${s.items.length}品目 (${s.totalQty}匹)</span>
+                  <span>📦 計 ${Number(s.items.length)}品目 (${Number(s.totalQty)}匹)</span>
                 </div>
               </div>
 
               <!-- 店舗単位の一括採集完了トグル -->
-              <button type="button" class="store-complete-toggle-btn ${isDone ? 'done' : ''}" onclick="toggleStoreAllStatus('${escapeJs(s.storeName)}')">
+              <button type="button" class="store-complete-toggle-btn ${isDone ? 'done' : ''}" data-act="store" data-store="${escapeHtml(s.storeName)}">
                 ${isDone ? '✓ 全て完了済' : '○ 店舗全件完了'}
               </button>
             </div>
@@ -2122,14 +2385,15 @@
                       </div>
                       <div style="font-size:0.75rem; color:var(--text-sub); font-weight:700; margin-top:2px;">
                         規格: <strong>${escapeHtml(it.size)}</strong>
+                        ${statusBadge(it.status)}
                         ${it.notes ? ` / 💬 ${escapeHtml(it.notes)}` : ''}
                       </div>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; shrink:0;">
                       <div class="store-item-qty">
-                        ${it.qty} <span style="font-size:0.75rem;">${escapeHtml(it.unit)}</span>
+                        ${Number(it.qty)} <span style="font-size:0.75rem;">${escapeHtml(it.unit)}</span>
                       </div>
-                      <button type="button" class="btn-item-toggle ${itDone ? 'done' : ''}" style="padding:6px 10px; font-size:0.75rem; min-height:36px;" onclick="toggleItemStatus('${escapeJs(it.id)}')">
+                      <button type="button" class="btn-item-toggle ${itDone ? 'done' : ''}" style="padding:8px 12px; font-size:0.85rem;" data-act="item" data-id="${escapeHtml(it.id)}">
                         ${itDone ? '✓ 済' : '完了'}
                       </button>
                     </div>
@@ -2177,7 +2441,7 @@
       const list = ['all', ...Array.from(cats)];
 
       container.innerHTML = list.map(c => `
-        <button type="button" class="chip-btn ${selectedCategoryFilter === c ? 'active' : ''}" onclick="setCategoryFilter('${escapeJs(c)}')">
+        <button type="button" class="chip-btn ${selectedCategoryFilter === c ? 'active' : ''}" data-act="chip" data-cat="${escapeHtml(c)}">
           ${c === 'all' ? '全カテゴリ' : escapeHtml(c)}
         </button>
       `).join('');
@@ -2303,14 +2567,19 @@
         if (confirm('【データソースの切り替え】\n現在「動作確認用モックデータ」を表示しています。\n本番のGoogleスプレッドシート（採集リクエストシート）と接続しますか？')) {
           dataSource = 'live';
           localStorage.setItem(STORAGE_KEY_DATASOURCE, 'live');
+          requestsData = []; // 見本データを本番の品目と取り違えない
+          saveRequestsToCache();
           updateDataSourceUI();
+          renderCategoryChips();
+          renderAll();
           fetchRequests(false);
+          processSyncQueue('manual');
         }
       } else {
         if (confirm('【データソースの切り替え】\n本番接続から「動作確認用モックデータ」に戻しますか？')) {
           dataSource = 'mock';
           localStorage.setItem(STORAGE_KEY_DATASOURCE, 'mock');
-          requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS));
+          requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS)).map(normalizeRequestItem);
           saveRequestsToCache();
           updateDataSourceUI();
           renderCategoryChips();
@@ -2325,7 +2594,9 @@
       if (dataSource === 'live') {
         pill.innerText = '🌐 本番シート連動中';
         pill.style.color = 'var(--success)';
+        document.body.classList.remove('mock-mode');
       } else {
+        document.body.classList.add('mock-mode');
         pill.innerText = '🧪 モックデータ中';
         pill.style.color = 'var(--accent)';
       }
@@ -2344,9 +2615,10 @@
     }
 
     function resetAllStatusForTest() {
-      if (confirm('すべてのリクエストのステータスを「新規受付（未完了）」にリセットしますか？')) {
+      if (confirm('すべてのリクエストのステータスを「未対応」にリセットしますか？（モックデータのみ）')) {
+        // モックモード専用（本番モードではボタンを隠している）。送信キューは使わない
         requestsData.forEach(r => {
-          r.status = '新規受付';
+          r.status = STATUS_UNDONE;
         });
         saveRequestsToCache();
         renderAll();
@@ -2368,19 +2640,32 @@
       }, 2500);
     }
 
-    function escapeHtml(str) {
-      if (!str) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
+    // ステータス表示用の小さなバッジ（未対応・完了以外の途中状態だけ表示）
+    function statusBadge(status) {
+      if (!status || status === STATUS_DONE || status === STATUS_UNDONE || status === '新規受付') return '';
+      return `<span style="display:inline-block; font-size:0.78rem; font-weight:900; background:var(--accent-bg); color:var(--accent); border:1.5px solid var(--accent); border-radius:6px; padding:1px 6px; margin-top:2px;">${escapeHtml(status)}</span>`;
     }
 
-    function escapeJs(str) {
-      if (!str) return '';
-      return String(str).replace(/'/g, "\\'").replace(/"/g, '\\"');
+    // ==========================================
+    // 21. タップ操作（イベント委譲）
+    // ==========================================
+    // 表示文字列（店舗名・魚種名など）を onclick に埋め込まず、data-* 属性から読む。
+    // 登録は1回だけ（再描画しても増えない）。
+    let clickDelegationReady = false;
+    function setupClickDelegation() {
+      if (clickDelegationReady) return;
+      clickDelegationReady = true;
+
+      document.addEventListener('click', (ev) => {
+        const el = ev.target.closest && ev.target.closest('[data-act]');
+        if (!el) return;
+        const act = el.getAttribute('data-act');
+        if (act === 'item') toggleItemStatus(el.getAttribute('data-id'));
+        else if (act === 'store') toggleStoreAllStatus(el.getAttribute('data-store'));
+        else if (act === 'expand') toggleProductExpand(el.getAttribute('data-name'));
+        else if (act === 'chip') setCategoryFilter(el.getAttribute('data-cat'));
+        else if (act === 'resync') processSyncQueue('manual');
+      });
     }
   </script>
 </body>

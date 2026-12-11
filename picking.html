@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file picking.html
   @title 出荷ピッキング管理コンソール（社内専用）
-  @version 2.6.1
-  @lastModified 2026-11-25 12:00:00 JST
+  @version 2.7.0
+  @lastModified 2026-12-11 15:00:00 JST
   @modifiedBy Claude
-  @note addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
+  @note v2.7.0: 出荷トグルを楽観的UI+元に戻す(notify:false)化、一覧をlocalStorageにキャッシュして即表示(SWR)、addOrderItem二重送信防止と在庫不足warning表示、スタッフ名/ログアウト表示、initStaffAuth二重呼び出し対策、innerHTML内のonclick文字列埋め込みをdata属性+イベント委譲へ置換しescape漏れ(PDF URL許可リスト/tel/数値)を修正。 旧: addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -363,6 +363,10 @@
         <span class="admin-badge">社内専用</span>
       </div>
       <div class="header-actions">
+        <span id="staff-info" style="display:none; align-items:center; gap:4px; font-size:0.7rem; color:#fff; white-space:nowrap;">
+          <span id="staff-name"></span>
+          <button type="button" id="staff-logout-btn" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:6px; padding:4px 8px; font-size:0.7rem;">ログアウト</button>
+        </span>
         <a href="stock.html" class="btn-header" style="text-decoration:none;">🐠 在庫管理</a>
         <button class="btn-header refresh-btn" id="refresh-btn" onclick="fetchPickingData()">
           <span class="spin-icon">🔄</span>
@@ -547,9 +551,18 @@
     let currentAddCustomerName = "";
     let selectedProductState = null;
 
-    function escapeHtml(str) {
-      return Kawabata.escapeHtml(str);
-    }
+    // escapeHtml は下方(HTMLエスケープヘルパー)の定義に一本化（旧: Kawabata.escapeHtml ラッパーとの二重定義を整理）
+
+    // 二重初期化防止（initStaffAuth の callback は再ログイン後にも呼ばれる）
+    let appStarted = false;
+    let pollTimer = null;
+    let fetchInFlight = null;
+    let fetchSeq = 0;
+    let pendingShipOps = 0;
+    let showingCache = false;
+    let productsMasterLoading = false;
+    let addInFlight = false;
+    const PICKING_CACHE_KEY = 'kawabata_picking_cache_v1';
 
     window.addEventListener('DOMContentLoaded', () => {
       try {
@@ -557,14 +570,97 @@
         pickedSummaryMap = JSON.parse(localStorage.getItem('kawabata_summary_checks') || "{}");
       } catch (e) {}
 
+      bindDelegatedEvents(); // DOMContentLoaded は1回だけ。innerHTML内の onclick の代わりに委譲で処理する
+
+      document.getElementById('staff-logout-btn').addEventListener('click', () => {
+        try { localStorage.removeItem(PICKING_CACHE_KEY); } catch (e) {}
+        Kawabata.staffLogout();
+      });
+
       // 社内出荷スタッフ認証（未認証時はログインモーダル／共有端末コード入力表示）
       Kawabata.initStaffAuth('shipping', (staffInfo) => {
         console.log("[Staff] 認証成功:", staffInfo);
-        fetchPickingData();
-        loadProductsMaster();
-        setInterval(fetchPickingData, 60000);
+        showStaffInfo(staffInfo);
+        if (!appStarted) {
+          appStarted = true;
+          renderFromCache();       // 前回の内容を即表示
+          pollTimer = setInterval(fetchPickingData, 60000);
+        }
+        fetchPickingData();        // 取得中の重複は fetchInFlight で吸収
+        if (allProductsMaster.length === 0) loadProductsMaster();
       });
     });
+
+    function showStaffInfo(staffInfo) {
+      const st = Kawabata.currentStaff() || staffInfo || {};
+      const name = st.name || (staffInfo && staffInfo.name) || '';
+      document.getElementById('staff-name').textContent = name ? '👤 ' + name : '';
+      document.getElementById('staff-info').style.display = 'inline-flex';
+    }
+
+    // 一覧のクリックはすべて data-* 属性＋委譲で処理（シート由来文字列をJS文字列に埋め込まない）
+    function bindDelegatedEvents() {
+      document.getElementById('orders-container').addEventListener('click', (e) => {
+        const retry = e.target.closest('[data-action="reload"]');
+        if (retry) { fetchPickingData(); return; }
+        const el = e.target.closest('[data-action]');
+        if (!el) return;
+        const orderId = el.dataset.orderId;
+        const act = el.dataset.action;
+        if (act === 'check-item') toggleItemCheck(orderId, parseInt(el.dataset.idx, 10));
+        else if (act === 'add-item') openAddFishModal(orderId, el.dataset.customerName);
+        else if (act === 'ship') toggleOrderStatus(orderId, el.dataset.set === '1');
+      });
+      document.getElementById('summary-container').addEventListener('click', (e) => {
+        const retry = e.target.closest('[data-action="reload"]');
+        if (retry) { fetchPickingData(); return; }
+        const el = e.target.closest('[data-action="pick-summary"]');
+        if (el) toggleSummaryPick(el.dataset.category, el.dataset.name);
+      });
+      document.getElementById('fish-suggestions-box').addEventListener('click', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el) return;
+        if (el.dataset.action === 'select-master') selectMasterFish(el.dataset.id);
+        else if (el.dataset.action === 'select-manual') selectManualFish();
+      });
+    }
+
+    // ---- キャッシュ(Stale-While-Revalidate) ----
+    function saveCache() {
+      try {
+        const showAll = document.getElementById('status-filter').value !== 'unshipped';
+        localStorage.setItem(PICKING_CACHE_KEY, JSON.stringify({
+          ts: Date.now(), showAll: showAll, orders: rawOrders, totalSummary: rawTotalSummary
+        }));
+      } catch (e) {}
+    }
+    function renderFromCache() {
+      try {
+        const c = JSON.parse(localStorage.getItem(PICKING_CACHE_KEY) || 'null');
+        if (!c || !Array.isArray(c.orders)) return;
+        const showAll = document.getElementById('status-filter').value !== 'unshipped';
+        if (c.showAll !== showAll) return;
+        rawOrders = c.orders;
+        rawTotalSummary = c.totalSummary || [];
+        showingCache = true;
+        renderCurrentView();
+        updateStats();
+        const d = new Date(c.ts);
+        const hhmm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+        setSyncLabel('前回の内容（' + hhmm + '時点）を表示中・最新を取得しています...');
+      } catch (e) {}
+    }
+    function setSyncLabel(text) {
+      const el = document.getElementById('last-sync-label');
+      if (el) el.innerText = text;
+    }
+    function isSafeDocUrl(u) {
+      return typeof u === 'string' && (u.indexOf('https://drive.google.com/') === 0 || u.indexOf('https://docs.google.com/') === 0);
+    }
+    function safeTel(t) {
+      return String(t == null ? '' : t).replace(/[^0-9+\-]/g, '');
+    }
+    function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 
     // タブ切り替え
     function switchTab(tab) {
@@ -576,37 +672,54 @@
       renderCurrentView();
     }
 
-    // 読み込み失敗時: 砂時計のままにせず、エラー文と再読み込みボタンを表示(初回表示時のみ)
+    // 読み込み失敗時: 砂時計のままにせず、エラー文と再読み込みボタンを表示
+    // 前回の内容(キャッシュ)や取得済みデータがある場合は、それを残して同期ラベルに失敗を表示する
     function showLoadError(message) {
-      if (rawOrders && rawOrders.length > 0) return;
+      if (rawOrders && rawOrders.length > 0) {
+        setSyncLabel('⚠️ 最新を取得できませんでした' + (showingCache ? '（前回の内容を表示中）' : '') + ' タップで再読み込み');
+        const el = document.getElementById('last-sync-label');
+        el.style.cursor = 'pointer';
+        el.onclick = () => { el.onclick = null; el.style.cursor = ''; fetchPickingData(); };
+        Kawabata.showToast('最新の一覧を取得できませんでした: ' + message, { type: 'error', duration: 5000 });
+        return;
+      }
       const html = '<div class="empty-state"><div class="empty-icon">⚠️</div>' +
         '<div>データを読み込めませんでした</div>' +
-        '<div style="font-size:0.8rem;color:#888;margin:8px 0;word-break:break-all;">' + escapeHtmlSafe(String(message)) + '</div>' +
-        '<button type="button" onclick="fetchPickingData()" style="padding:8px 18px;border:none;border-radius:6px;background:#005bac;color:#fff;font-weight:bold;cursor:pointer;">再読み込み</button></div>';
+        '<div style="font-size:0.8rem;color:#888;margin:8px 0;word-break:break-all;">' + escapeHtml(String(message)) + '</div>' +
+        '<button type="button" data-action="reload" style="padding:12px 24px;border:none;border-radius:8px;background:#005bac;color:#fff;font-weight:bold;font-size:1rem;cursor:pointer;">再読み込み</button></div>';
       const o = document.getElementById('orders-container');
       const m = document.getElementById('summary-container');
       if (o) o.innerHTML = html;
       if (m) m.innerHTML = html;
     }
-    function escapeHtmlSafe(t) {
-      return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
 
-    // データ取得
-    async function fetchPickingData() {
+    // データ取得（取得中の重複呼び出しは同じPromiseを返す）
+    function fetchPickingData() {
+      if (fetchInFlight) return fetchInFlight;
+      fetchInFlight = doFetchPickingData().finally(() => { fetchInFlight = null; });
+      return fetchInFlight;
+    }
+    async function doFetchPickingData() {
       const btn = document.getElementById('refresh-btn');
       btn.classList.add('spinning');
+      const mySeq = ++fetchSeq;
 
       try {
         const showAll = document.getElementById('status-filter').value !== 'unshipped';
         const data = await Kawabata.apiCall('getPickingList', { showAll: showAll ? '1' : '0' }, { auth: 'staff' });
-        
-        if (data.status === 'success') {
+
+        if (data && data.status === 'success') {
+          // 出荷トグル送信中の取得結果は古い可能性があるので捨てる（トグル完了後に再取得）
+          if (pendingShipOps > 0 || mySeq !== fetchSeq) return;
           rawOrders = data.orders || [];
           rawTotalSummary = data.totalSummary || [];
+          showingCache = false;
+          saveCache();
           renderCurrentView();
           updateStats();
-          document.getElementById('last-sync-label').innerText = `最終同期: ${new Date().toLocaleTimeString('ja-JP')} (60秒毎自動同期)`;
+          const el = document.getElementById('last-sync-label');
+          el.onclick = null; el.style.cursor = '';
+          setSyncLabel(`最終同期: ${new Date().toLocaleTimeString('ja-JP')} (60秒毎自動同期)`);
         } else {
           console.warn("Fetch picking data error:", data);
           showLoadError((data && data.message) || '読み込みに失敗しました');
@@ -677,9 +790,9 @@
         if (filter === 'unshipped' && o.isShipped) return false;
         if (filter === 'shipped' && !o.isShipped) return false;
         if (query) {
-          const matchName = o.customerName.toLowerCase().includes(query);
-          const matchId = o.orderId.toLowerCase().includes(query);
-          const matchItem = o.items.some(it => it.name.toLowerCase().includes(query));
+          const matchName = String(o.customerName || '').toLowerCase().includes(query);
+          const matchId = String(o.orderId || '').toLowerCase().includes(query);
+          const matchItem = (o.items || []).some(it => String(it.name || '').toLowerCase().includes(query));
           return matchName || matchId || matchItem;
         }
         return true;
@@ -711,17 +824,17 @@
         ` : '';
 
         // アイテムリスト
-        const itemsHtml = order.items.map((it, idx) => {
+        const itemsHtml = (order.items || []).map((it, idx) => {
           const checkKey = `${order.orderId}_${idx}`;
           const isItemChecked = checkedItemsMap[checkKey] || isShipped;
           return `
-            <div class="item-row ${isItemChecked ? 'checked' : ''}" onclick="toggleItemCheck('${escapeHtml(order.orderId)}', ${idx})">
+            <div class="item-row ${isItemChecked ? 'checked' : ''}" data-action="check-item" data-order-id="${escapeHtml(order.orderId)}" data-idx="${idx}">
               <div class="item-left">
                 <div class="item-check-icon">✓</div>
                 <span class="item-category-tag">${escapeHtml(it.category || '生体')}</span>
                 <span class="item-name">${escapeHtml(it.name)}</span>
               </div>
-              <div class="item-qty-badge">× ${it.qty}</div>
+              <div class="item-qty-badge">× ${num(it.qty)}</div>
             </div>
           `;
         }).join('');
@@ -737,7 +850,7 @@
                 <div class="order-cust-name">🏢 ${escapeHtml(order.customerName)} 様</div>
                 <div class="order-meta-info">
                   ${escapeHtml(order.orderId)} | 📅 ${escapeHtml(order.orderDate)}
-                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(order.phone)}" style="color:#0284c7; text-decoration:none;">${escapeHtml(order.phone)}</a>` : ''}
+                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(safeTel(order.phone))}" style="color:#0284c7; text-decoration:none;">${escapeHtml(order.phone)}</a>` : ''}
                 </div>
               </div>
               <div>
@@ -752,15 +865,15 @@
 
             <div class="order-items-list">
               ${itemsHtml}
-              <button type="button" class="btn-add-item-trigger" onclick="openAddFishModal('${escapeHtml(order.orderId)}', '${escapeHtml(order.customerName)}')">
+              <button type="button" class="btn-add-item-trigger" data-action="add-item" data-order-id="${escapeHtml(order.orderId)}" data-customer-name="${escapeHtml(order.customerName)}">
                 ➕ 生体を追加（電話追加など）
               </button>
             </div>
 
             <div class="order-actions">
-              ${order.pdfUrl ? `<a href="${escapeHtml(order.pdfUrl)}" target="_blank" class="btn-action btn-pdf">📄 納品書</a>` : ''}
-              <a href="${lineUrl}" class="btn-action btn-line">📤 発送LINE</a>
-              <button class="btn-action btn-ship-toggle ${isShipped ? 'is-shipped' : ''}" onclick="toggleOrderStatus('${escapeHtml(order.orderId)}', ${!isShipped})">
+              ${isSafeDocUrl(order.pdfUrl) ? `<a href="${escapeHtml(order.pdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn-action btn-pdf">📄 納品書</a>` : ''}
+              <a href="${escapeHtml(lineUrl)}" class="btn-action btn-line">📤 発送LINE</a>
+              <button class="btn-action btn-ship-toggle ${isShipped ? 'is-shipped' : ''}" data-action="ship" data-order-id="${escapeHtml(order.orderId)}" data-set="${isShipped ? '0' : '1'}">
                 ${isShipped ? '↩ 未発送に戻す' : '📦 発送完了にする'}
               </button>
             </div>
@@ -788,7 +901,7 @@
       rawTotalSummary.forEach(sec => {
         let items = sec.items;
         if (query) {
-          items = items.filter(it => it.name.toLowerCase().includes(query));
+          items = items.filter(it => String(it.name || '').toLowerCase().includes(query));
         }
         if (items.length === 0) return;
 
@@ -799,13 +912,13 @@
               const pickKey = `${sec.category}_${it.name}`;
               const isPicked = !!pickedSummaryMap[pickKey];
               return `
-                <div class="summary-item-card ${isPicked ? 'picked' : ''}" onclick="toggleSummaryPick('${escapeHtml(sec.category)}', '${escapeHtml(it.name)}')">
+                <div class="summary-item-card ${isPicked ? 'picked' : ''}" data-action="pick-summary" data-category="${escapeHtml(sec.category)}" data-name="${escapeHtml(it.name)}">
                   <div>
                     <div class="summary-item-name">${isPicked ? '✓ ' : ''}${escapeHtml(it.name)}</div>
-                    <div class="summary-item-meta">${it.orderCount} 件の注文で必要</div>
+                    <div class="summary-item-meta">${num(it.orderCount)} 件の注文で必要</div>
                   </div>
                   <div class="summary-qty-box">
-                    計 ${it.totalQty} 点
+                    計 ${num(it.totalQty)} 点
                   </div>
                 </div>
               `;
@@ -839,37 +952,81 @@
       renderSummary();
     }
 
-    // 注文単位の「発送完了にする / 未発送に戻す」
-    async function toggleOrderStatus(orderId, setShipped) {
+    // 注文単位の「発送完了にする / 未発送に戻す」（楽観的UI＋元に戻す）
+    const shipQueue = {}; // 注文ごとに送信を直列化（連打・元に戻すとの順序入れ替わり防止）
+
+    function applyShipState(order, setShipped) {
+      order.isShipped = setShipped;
+      (order.items || []).forEach((it, idx) => {
+        it.isShipped = setShipped;
+        checkedItemsMap[`${order.orderId}_${idx}`] = setShipped;
+      });
+    }
+
+    function toggleOrderStatus(orderId, setShipped, isUndo) {
       if (navigator.vibrate) navigator.vibrate(40);
-      
       const targetOrder = rawOrders.find(o => o.orderId === orderId);
       if (!targetOrder) return;
+      if (!!targetOrder.isShipped === !!setShipped) return; // すでにその状態
 
-      // 楽観的UI更新
-      targetOrder.isShipped = setShipped;
-      targetOrder.items.forEach((it, idx) => {
-        checkedItemsMap[`${orderId}_${idx}`] = setShipped;
-      });
+      // 変更前の状態を保存（失敗時に戻す）
+      const prev = {
+        isShipped: !!targetOrder.isShipped,
+        items: (targetOrder.items || []).map(it => !!it.isShipped),
+        checks: (targetOrder.items || []).map((it, idx) => checkedItemsMap[`${orderId}_${idx}`])
+      };
+      const customerName = targetOrder.customerName || '';
+
+      // 楽観的UI更新（押した瞬間に反映）
+      applyShipState(targetOrder, setShipped);
       renderOrders();
       updateStats();
+      saveCache();
 
-      // GASバックエンドへ通信してスプレッドシートの発送済チェックを同期
-      try {
-        const result = await Kawabata.apiCall('updateShipStatus', {
-          orderId: orderId,
-          isShipped: setShipped
-        }, { auth: 'staff' });
-
-        if (result.status !== 'success') {
-          alert('更新エラー: ' + (result.message || ''));
-          fetchPickingData();
-        }
-      } catch (err) {
-        console.error("toggleOrderStatus error:", err);
-        alert('通信エラーが発生しました。電波の良い場所で再度お試しください。');
-        fetchPickingData();
+      if (setShipped) {
+        Kawabata.showToast(`${customerName}様の注文を出荷済みにしました`, {
+          type: 'success', duration: 6000, actionLabel: '元に戻す',
+          onAction: () => toggleOrderStatus(orderId, false, true)
+        });
+      } else if (isUndo) {
+        Kawabata.showToast(`${customerName}様の注文を未出荷に戻しました`, { type: 'info', duration: 3000 });
       }
+
+      pendingShipOps++;
+      const run = async () => {
+        try {
+          // 取り消し(未出荷へ戻す)時は notify:false でお客様へ通知しない
+          const payload = { orderId: orderId, isShipped: setShipped };
+          if (!setShipped) payload.notify = false;
+          const result = await Kawabata.apiCall('updateShipStatus', payload, { auth: 'staff' });
+          if (!result || result.status !== 'success') {
+            throw new Error((result && result.message) || '更新に失敗しました');
+          }
+          if (setShipped && result.notified) {
+            Kawabata.showToast('お客様にLINEで出荷をお知らせしました', { type: 'success', duration: 5000 });
+          }
+        } catch (err) {
+          console.error("toggleOrderStatus error:", err);
+          // 表示を元に戻す
+          const o = rawOrders.find(x => x.orderId === orderId);
+          if (o) {
+            o.isShipped = prev.isShipped;
+            (o.items || []).forEach((it, idx) => {
+              it.isShipped = prev.items[idx];
+              if (prev.checks[idx] === undefined) delete checkedItemsMap[`${orderId}_${idx}`];
+              else checkedItemsMap[`${orderId}_${idx}`] = prev.checks[idx];
+            });
+            renderOrders();
+            updateStats();
+            saveCache();
+          }
+          Kawabata.showToast('出荷状態を更新できませんでした（元に戻しました）: ' + ((err && err.message) || '通信エラー'), { type: 'error', duration: 7000 });
+        }
+      };
+      shipQueue[orderId] = (shipQueue[orderId] || Promise.resolve()).then(run).finally(() => {
+        pendingShipOps--;
+        if (pendingShipOps === 0) fetchPickingData(); // 最新状態に同期
+      });
     }
 
     // ==========================================
@@ -878,6 +1035,8 @@
 
     // マスタ商品データのバックグラウンド取得 (スタッフ認証経由)
     async function loadProductsMaster() {
+      if (productsMasterLoading) return;
+      productsMasterLoading = true;
       try {
         const data = await Kawabata.apiCall('getStockList', {}, { auth: 'staff' });
         if (data && data.items) {
@@ -885,6 +1044,8 @@
         }
       } catch (e) {
         console.warn("loadProductsMaster error:", e);
+      } finally {
+        productsMasterLoading = false;
       }
     }
 
@@ -949,15 +1110,15 @@
 
       let html = '';
       matches.forEach(p => {
-        const stockNum = p.stock !== undefined ? p.stock : 0;
+        const stockNum = p.stock !== undefined ? num(p.stock) : 0;
         const stockStr = stockNum <= 0 ? `<span style="color:#ef4444; font-weight:bold;">在庫: ${stockNum} (0以下も追加可)</span>` : `在庫: ${stockNum}`;
-        const priceStr = p.isAsk ? 'ASK' : `¥${(p.price || 0).toLocaleString()}`;
+        const priceStr = p.isAsk ? 'ASK' : `¥${num(p.price).toLocaleString()}`;
         const safeName = escapeHtml(p.name);
         const safeCat = escapeHtml(p.category || '魚');
         const safeSize = p.size ? ` (${escapeHtml(p.size)})` : '';
         
         html += `
-          <div class="suggest-item" onclick="selectMasterFish('${escapeHtml(p.id)}')">
+          <div class="suggest-item" data-action="select-master" data-id="${escapeHtml(p.id)}">
             <div>
               <div><span class="suggest-item-badge">${safeCat}</span><span class="suggest-item-name">${safeName}</span><span style="font-size:0.75rem; color:#64748b;">${safeSize}</span></div>
               <div class="suggest-item-meta">${stockStr}</div>
@@ -973,7 +1134,7 @@
       const rawQuery = (document.getElementById('add-fish-search').value || '').trim();
       const manualLabel = rawQuery ? `「${escapeHtml(rawQuery)}」を直接手入力（未登録商品）` : 'スプレッドシートに無い商品を直接手入力';
       html += `
-        <div class="suggest-manual-item" onclick="selectManualFish()">
+        <div class="suggest-manual-item" data-action="select-manual">
           <span>➕ ${manualLabel}</span>
           <span style="font-size:0.75rem; color:#b45309;">タップして確定 →</span>
         </div>
@@ -1135,7 +1296,7 @@
 
     // 確定・サーバー送信
     async function submitAddFishItem() {
-      if (!selectedProductState) return;
+      if (!selectedProductState || addInFlight) return; // 二重タップ防止
 
       const nameInput = document.getElementById('confirmed-name-input');
       const finalName = nameInput.value.trim();
@@ -1176,9 +1337,11 @@
       }
 
       const submitBtn = document.getElementById('btn-submit-add-fish');
+      addInFlight = true;
       submitBtn.disabled = true;
       submitBtn.innerText = '追加処理中...';
 
+      let submitOk = false;
       try {
         const result = await Kawabata.apiCall('addOrderItem', {
           orderId: currentAddOrderId,
@@ -1198,8 +1361,13 @@
         if (result.status === 'success') {
           if (navigator.vibrate) navigator.vibrate(50);
           closeAddFishModal();
-          showToast(`✅ ${finalName} (${finalQty}匹) を追加しました！`);
+          Kawabata.showToast(`✅ ${finalName} (${finalQty}匹) を追加しました！`, { type: 'success', duration: 3500 });
+          if (result.warning) {
+            // 在庫不足などの警告は目立つように長めに表示
+            Kawabata.showToast('⚠️ ' + result.warning, { type: 'error', duration: 10000 });
+          }
           fetchPickingData();
+          submitOk = true;
         } else {
           alert('追加エラー: ' + (result.message || ''));
         }
@@ -1207,21 +1375,14 @@
         console.error("submitAddFishItem error:", err);
         alert('通信エラーが発生しました。電波の良い場所で再度お試しください。');
       } finally {
-        submitBtn.disabled = false;
+        addInFlight = false;
         submitBtn.innerText = '➕ 注文に追加する';
+        // 成功時はモーダルが閉じているので無効のまま（再度開いた時に setupConfirmedView で有効化される）
+        submitBtn.disabled = submitOk;
       }
     }
 
-    // トースト通知の表示
-    function showToast(msg) {
-      const t = document.getElementById('toast-notice');
-      if (!t) return;
-      t.innerText = msg;
-      t.style.display = 'flex';
-      setTimeout(() => {
-        t.style.display = 'none';
-      }, 3500);
-    }
+    // トースト通知は Kawabata.showToast に統一（旧ローカル showToast は削除）
   </script>
 </body>
 </html>

@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file index.html
   @title 商品注文フォーム（顧客向け公式LINE連携）
-  @version 2.6.2
-  @lastModified 2026-11-25 14:00:00 JST
+  @version 2.7.0
+  @lastModified 2026-12-11 15:00:00 JST
   @modifiedBy Claude
-  @note 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化をスキップ(テスト用LIFF未設定表示)。 v2.6.2: 取引先ごとの送料(customer.shippingFee)を合計に加算表示 / 申請(apply)送信にLINE IDトークンを付与 (サーバー側で必須化・UIDはトークンから確定)
+  @note v2.7.0: 取引申請をKawabata.registerCustomer化(結果確認後に完了) / fetchProductsのAUTH_REQUIRED(未登録と誤認しない・キャッシュ保持) / 注文にclientOrderId付与・重複/IN_PROGRESS/認証切れ対応 / 合計表示を税抜→消費税→税込に統一 / console.logをKawabata.debugLogへ / 画像URLをhttpsのみ許可・onclick埋め込みをdata属性化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化をスキップ(テスト用LIFF未設定表示)。 v2.6.2: 取引先ごとの送料(customer.shippingFee)を合計に加算表示 / 申請(apply)送信にLINE IDトークンを付与 (サーバー側で必須化・UIDはトークンから確定)
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -580,7 +580,7 @@
       // 3. 【LINE未ログイン・キャッシュ消去時の先行ゲート判定】
       // 未ログインかつUIDが取得できない場合、顧客申請画面ではなく「LINEでログイン」ボタン画面を表示！
       if (!loggedIn && !uid) {
-        console.log("[Auth Flow] LINE未ログインを検出 -> LINEログイン案内画面を表示します");
+        Kawabata.debugLog("[Auth Flow] LINE未ログインを検出 -> LINEログイン案内画面を表示します");
         setAppState('login_gate');
         return; // ここで終了（UIDなしでGAS照会を行わないため、誤って未登録画面に飛ぶのを防止）
       }
@@ -592,7 +592,7 @@
       if (cachedData && cachedData.products && cachedData.products.length > 0) {
         applyCatalogData(cachedData, true);
         hasRenderedFromCache = true;
-        console.log("⚡ [Cache] 前回のカタログデータを即時展開しました");
+        Kawabata.debugLog("⚡ [Cache] 前回のカタログデータを即時展開しました");
         if (syncIndicator) syncIndicator.style.display = 'inline-block';
       }
 
@@ -621,9 +621,9 @@
       }
 
       if (type === 'liff' && liffMsg) {
-        liffMsg.innerHTML = `<strong>LIFF:</strong> ${message}`;
+        liffMsg.innerHTML = `<strong>LIFF:</strong> ${escapeHtml(message)}`;
       } else if (type === 'gas' && gasMsg) {
-        gasMsg.innerHTML = `<strong>GAS照会:</strong> ${message}`;
+        gasMsg.innerHTML = `<strong>GAS照会:</strong> ${escapeHtml(message)}`;
       }
     }
 
@@ -652,7 +652,7 @@
         return;
       }
 
-      console.log(`[LIFF] 初期化開始: LIFF_ID="${LIFF_ID}", URL="${window.location.href}"`);
+      Kawabata.debugLog("[LIFF] 初期化開始");
       updateDebugLog('liff', `初期化中... (LIFF_ID: ${LIFF_ID})`);
 
       try {
@@ -664,13 +664,13 @@
 
         const inClient = typeof liff.isInClient === 'function' ? liff.isInClient() : false;
         const loggedIn = typeof liff.isLoggedIn === 'function' ? liff.isLoggedIn() : false;
-        console.log(`[LIFF] 初期化成功: isInClient=${inClient}, isLoggedIn=${loggedIn}`);
+        Kawabata.debugLog(`[LIFF] 初期化成功: isInClient=${inClient}, isLoggedIn=${loggedIn}`);
         updateDebugLog('liff', `✅ 初期化成功 (LINE内: ${inClient}, ログイン: ${loggedIn})`);
 
         if (loggedIn) {
           try {
             lineProfile = await liff.getProfile();
-            console.log("[LIFF] プロフィール取得成功:", lineProfile);
+            Kawabata.debugLog("[LIFF] プロフィール取得成功");
           } catch (pErr) {
             console.warn("[LIFF] getProfile failed, fallback:", pErr);
           }
@@ -679,11 +679,11 @@
           // 未ログイン状態
           if (inClient) {
             // LINEアプリ内の場合は自動ログイン実行
-            console.log("[LIFF] LINEアプリ内未ログイン -> 自動ログイン実行");
+            Kawabata.debugLog("[LIFF] LINEアプリ内未ログイン -> 自動ログイン実行");
             liff.login();
           } else {
             // 外部ブラウザ（Safari/Chrome等）の場合はログインボタンを表示
-            console.log("[LIFF] 外部ブラウザ未ログイン -> ログインボタン表示");
+            Kawabata.debugLog("[LIFF] 外部ブラウザ未ログイン -> ログインボタン表示");
             if (hint) {
               hint.innerText = "⚠️ LINE未ログインです。ボタンを押してLINE認証してください";
               hint.style.color = "#d9534f";
@@ -839,13 +839,26 @@
       }
       
       try {
-        console.log(`[GAS API] カタログ取得 (認証: LINE IDトークン検証, bgSync: ${isBackgroundSync})`);
+        Kawabata.debugLog(`[GAS API] カタログ取得 (認証: LINE IDトークン検証, bgSync: ${isBackgroundSync})`);
         updateDebugLog('gas', `照会中... (認証: LINE IDトークン)`);
 
         const data = await Kawabata.fetchProducts();
 
-        console.log("[GAS API] 受信レスポンスJSON:", data);
-        if (data.error) throw new Error(data.error);
+        Kawabata.debugLog("[GAS API] 受信レスポンス status:", data && data.status, data && data.code);
+        if (!data || data.status === 'error') {
+          const code = data && data.code;
+          if (code === 'AUTH_REQUIRED' || code === 'SESSION_EXPIRED') {
+            // 認証切れ: 「未登録」扱いにせず、キャッシュ表示(カタログ)はそのまま残す。
+            // 再ログイン誘導のトーストは common.js が自動表示する。
+            updateDebugLog('gas', '⚠️ 認証切れ (再ログイン待ち)');
+            if (!isBackgroundSync) {
+              container.style.display = 'block';
+              container.innerHTML = '<div class="loading-text" style="color:#d9534f; font-weight:bold;">LINEの認証が切れました。<br>画面の案内に従って再ログインしてください。</div>';
+            }
+            return;
+          }
+          throw new Error((data && data.message) || '商品データの取得に失敗しました');
+        }
 
         // キャッシュを最新データで更新
         saveCatalogCache(data, uid || (data.customer ? data.customer.lineUserId : ""));
@@ -857,7 +870,7 @@
       } catch (err) {
         if (!isBackgroundSync) {
           container.style.display = 'block';
-          container.innerHTML = `<div class="loading-text" style="color:red; font-weight:bold;">${err.message}</div>`;
+          container.innerHTML = `<div class="loading-text" style="color:red; font-weight:bold;">${escapeHtml(err.message)}</div>`;
         }
         throw err;
       }
@@ -920,26 +933,25 @@
       document.getElementById('loading-overlay').classList.add('active');
 
       try {
-        // LINE IDトークン取得 (サーバー側で検証必須。lineUserIdはサーバーが無視しトークンから確定)
-        let applyIdToken = null;
+        // 取引申請をサーバーへ登録し、結果を確認してから完了画面へ進む (lineUserIdはサーバーがIDトークンから確定)
+        let applyRes;
         try {
-          if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) {
-            applyIdToken = liff.getIDToken();
-          }
-        } catch (tokErr) {
-          console.warn('Failed to get ID token:', tokErr);
+          applyRes = await Kawabata.registerCustomer({ customer: { name: regName, phone: regPhone, address: regAddress } });
+        } catch (netErr) {
+          alert('申請の送信に失敗しました。通信環境をご確認のうえ、もう一度お試しください。');
+          return;
         }
-
-        // スプレッドシートの「顧客登録申請」シートに申請ログを自動記録
-        fetch(GAS_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: "apply",
-            idToken: applyIdToken,
-            customer: { name: regName, phone: regPhone, address: regAddress, lineUserId: userId }
-          })
-        }).catch(e => console.warn("Apply log failed:", e));
+        if (!applyRes || applyRes.status !== 'success') {
+          const code = applyRes && applyRes.code;
+          if (code === 'AUTH_REQUIRED' || code === 'SESSION_EXPIRED') {
+            alert('LINEの認証が切れました。もう一度開き直してください');
+          } else if (code === 'RATE_LIMITED') {
+            alert((applyRes && applyRes.message) || '申請の回数が多すぎます。しばらくしてからお試しください。');
+          } else {
+            alert((applyRes && applyRes.message) || '申請を受け付けられませんでした。時間をおいてもう一度お試しください。');
+          }
+          return;
+        }
 
         // LINEアプリ内（LIFFクライアント）からの場合
         if (typeof liff !== 'undefined' && liff.isInClient && liff.isInClient()) {
@@ -987,9 +999,10 @@
     function formatImgUrl(url) {
       if (!url) return '';
       var clean = String(url).trim();
-      if (/^javascript:/i.test(clean)) return '';
       const match = clean.match(/\/d\/([a-zA-Z0-9_-]+)/) || clean.match(/id=([a-zA-Z0-9_-]+)/);
-      return (match && match[1]) ? "https://lh3.googleusercontent.com/d/" + match[1] : clean;
+      if (match && match[1] && /^https:\/\//i.test(clean)) return "https://lh3.googleusercontent.com/d/" + match[1];
+      // https: で始まるURLのみ許可 (javascript:, data:, http: 等は不可)
+      return /^https:\/\//i.test(clean) ? clean : '';
     }
 
     function renderProducts() {
@@ -1020,7 +1033,7 @@
         const dummyImg = 'https://via.placeholder.com/300x160?text=No+Image';
         const rawImgString = String(p.img || '').trim();
         const rawImgList = rawImgString ? rawImgString.split(/[,\n]/).map(s => s.trim()).filter(Boolean) : [];
-        const formattedImgList = rawImgList.map(formatImgUrl);
+        const formattedImgList = rawImgList.map(formatImgUrl).filter(Boolean);
         const mainImgSrc = formattedImgList.length > 0 ? formattedImgList[0] : dummyImg;
         const safeImgSrc = escapeHtml(mainImgSrc);
         const safeName = escapeHtml(p.name);
@@ -1042,11 +1055,14 @@
           <div class="product-meta">サイズ:${safeSize} / ${Number(p.vol) || 0}vol / 在庫:${Number(p.stock) || 0}</div>
           <div class="product-price-box">${priceDisplay}</div>
           <div class="qty-control">
-            <button class="qty-btn" onclick="changeQty('${safeId}', -1)" ${isDisabled ? 'disabled' : ''}>-</button>
+            <button class="qty-btn" data-qty-id="${safeId}" data-delta="-1" ${isDisabled ? 'disabled' : ''}>-</button>
             <input type="text" class="qty-input" value="${qty}" readonly>
-            <button class="qty-btn" onclick="changeQty('${safeId}', 1)" ${isDisabled ? 'disabled' : ''}>+</button>
+            <button class="qty-btn" data-qty-id="${safeId}" data-delta="1" ${isDisabled ? 'disabled' : ''}>+</button>
           </div>
         `;
+        card.querySelectorAll('.qty-btn').forEach(btn => {
+          btn.addEventListener('click', () => changeQty(btn.dataset.qtyId, Number(btn.dataset.delta)));
+        });
         const imgWrapper = card.querySelector('.img-container-wrapper');
         if (imgWrapper) {
           imgWrapper.onclick = () => openImageModal(formattedImgList.length > 0 ? formattedImgList : [dummyImg], 0);
@@ -1187,8 +1203,9 @@
       // 送料は顧客マスタ「送料」列(取引先ごと・1注文あたり)。商品が1点以上のときのみ加算
       const shipFee = getCustomerShippingFee();
       const shipApplied = totalCount > 0 ? shipFee : 0;
-      const shipLabel = totalCount > 0 ? (shipFee > 0 ? ` (送料 ${shipFee.toLocaleString()} 円含む)` : ' (送料 別途確認)') : '';
-      document.getElementById('total-price-text').innerText = `合計金額: ${isRegistered ? (totalAmount + shipApplied).toLocaleString() + ' 円' + (hasAsk ? ' + ASK' : '') + shipLabel : '---- 円'}`;
+      const shipLabel = totalCount > 0 ? (shipFee > 0 ? ` (送料 ${shipFee.toLocaleString()} 円含む)` : ' (送料 別途ご連絡)') : '';
+      // 画面下の概算は税抜(小計+送料)。消費税は注文確認画面で表示する
+      document.getElementById('total-price-text').innerText = `合計金額(税抜): ${isRegistered ? (totalAmount + shipApplied).toLocaleString() + ' 円' + (hasAsk ? ' + ASK' : '') + shipLabel : '---- 円'}`;
       document.getElementById('total-vol-text').innerText = `合計容量: ${totalVol.toLocaleString()} vol`;
       const volInCurrentBox = totalVol % 1000;
       const boxUsageRate = totalVol === 0 ? 0 : Math.round((volInCurrentBox === 0 ? 1000 : volInCurrentBox) / 1000 * 100);
@@ -1203,8 +1220,22 @@
       confirmBtn.disabled = !isRegistered || totalCount === 0;
     }
 
+    // 二重送信防止ID: 注文確認モーダルを開いたときに1回だけ発行し、送信・再送で同じIDを使う。
+    // カート/受取不可日が変わって開き直したとき、および注文成功後は新しいIDにする。
+    let currentClientOrderId = null;
+    let currentClientOrderSig = '';
+    function orderSignature() {
+      const parts = allProducts.filter(p => cart[p.id] > 0).map(p => p.id + 'x' + cart[p.id]).sort();
+      return parts.join(',') + '|' + Array.from(selectedNgDates).sort().join(',');
+    }
+
     function openModal() {
       if (!isRegistered) return;
+      const sig = orderSignature();
+      if (!currentClientOrderId || sig !== currentClientOrderSig) {
+        currentClientOrderId = Kawabata.newClientId();
+        currentClientOrderSig = sig;
+      }
       renderNgDateChips();
       calculateModalTotal();
       document.getElementById('order-modal').classList.add('active');
@@ -1283,24 +1314,29 @@
                   <span class="recommend-item-price">${p.isAsk ? 'ASK' : '¥' + p.price.toLocaleString()}</span>
                   <div style="font-size:0.7rem; color:#888;">在庫: ${Number(p.stock) || 0}個</div>
                 </div>
-                <button class="recommend-add-btn" onclick="addRecommendToCart('${escapeHtml(p.id)}')">＋ 1個追加</button>
+                <button class="recommend-add-btn" data-rec-id="${escapeHtml(p.id)}">＋ 1個追加</button>
               </div>
             `).join('')}
           </div>
         `;
+        recContainer.querySelectorAll('.recommend-add-btn').forEach(btn => {
+          btn.addEventListener('click', () => addRecommendToCart(btn.dataset.recId));
+        });
       } else {
         recContainer.style.display = 'none';
         recContainer.innerHTML = '';
       }
 
       const shipFee = getCustomerShippingFee();
-      const shipText = shipFee > 0 ? '¥' + shipFee.toLocaleString() : '別途確認';
+      const shipText = shipFee > 0 ? '¥' + shipFee.toLocaleString() : '別途ご連絡';
+      const taxAmount = Math.floor((subtotalAmount + shipFee) * 0.1);
       summaryBox.innerHTML = `
         <div>数量: 計 ${totalCount} 点 / 容積: ${totalVol} vol (約${(totalVol / 1000).toFixed(1)}箱)</div>
-        <div>小計(税抜): ¥${subtotalAmount.toLocaleString()}</div>
-        <div>送料(税抜): ${shipText}</div>
-        <div>消費税(10%): ¥${Math.floor((subtotalAmount + shipFee) * 0.1).toLocaleString()}</div>
-        <div class="total-price">お支払い合計(税込): ¥${(subtotalAmount + shipFee + Math.floor((subtotalAmount + shipFee) * 0.1)).toLocaleString()}${hasAsk ? ' + ASK' : ''}</div>
+        <div>小計(税抜): ¥${subtotalAmount.toLocaleString()}${hasAsk ? ' + ASK' : ''}</div>
+        <div>送料(税抜): ${shipFee > 0 ? shipText : '別途ご連絡'}</div>
+        <div>消費税(10%): ¥${taxAmount.toLocaleString()}</div>
+        <div class="total-price">お支払い合計(税込): ¥${(subtotalAmount + shipFee + taxAmount).toLocaleString()}${hasAsk ? ' + ASK' : ''}</div>
+        ${hasAsk ? '<div style="font-size:0.72rem;color:#888;">※ASK商品は金額に含まれていません(確定後にご連絡します)</div>' : ''}
       `;
     }
 
@@ -1367,12 +1403,16 @@
         if (item.isAsk) hasAsk = true; else subtotalAmount += item.appliedPrice * item.qty;
         totalVol += item.vol * item.qty;
       });
-      msgText += `-------------------\n商品計: ¥${subtotalAmount.toLocaleString()}${hasAsk ? ' + ASK' : ''}\n送料: ${getCustomerShippingFee() > 0 ? '¥' + getCustomerShippingFee().toLocaleString() : '別途確認'}\n容量: ${totalVol.toLocaleString()} vol (約${(totalVol/1000).toFixed(1)}箱)\n`;
+      msgText += `-------------------\n商品計: ¥${subtotalAmount.toLocaleString()}${hasAsk ? ' + ASK' : ''}\n送料: ${getCustomerShippingFee() > 0 ? '¥' + getCustomerShippingFee().toLocaleString() : '別途ご連絡'}\n容量: ${totalVol.toLocaleString()} vol (約${(totalVol/1000).toFixed(1)}箱)\n`;
       msgText += `\n※正式な受注および発送日程は、川畑水産からの発送確認連絡をもって確定となります。\n`;
       lastOrderMsgText = msgText;
 
+      // clientOrderId はモーダルを開いたときに発行済み(無ければここで発行)。送信・再送すべて同じIDを使う
+      if (!currentClientOrderId) { currentClientOrderId = Kawabata.newClientId(); currentClientOrderSig = orderSignature(); }
       const payload = {
-        items: orderItems.map(item => ({ id: item.id, qty: item.qty })),
+        clientOrderId: currentClientOrderId,
+        // サーバーは単価・送料を無視する(id, category, qty, name のみ使用)
+        items: orderItems.map(item => ({ id: item.id, category: item.category, name: item.name, qty: item.qty })),
         ngDates: ngDatesList
       };
 
@@ -1386,17 +1426,40 @@
       if (statusText) statusText.innerText = '注文を送信しています...';
       if (subText) subText.innerText = '画面を閉じずにお待ちください';
 
+      // 送信(同じ clientOrderId で最大3回まで自動再送)。AUTH_REQUIRED は再送しない。
+      // IN_PROGRESS は数秒待って1回だけ再確認する。duplicate:true も成功扱い。
       let successResult = null;
-      try {
-        successResult = await Kawabata.submitOrder(payload);
-      } catch (err) {
-        overlay.classList.remove('active');
-        if (errBanner) {
-          errBanner.innerText = err.message || '注文の送信に失敗しました';
-          errBanner.style.display = 'block';
+      let lastError = null;
+      let inProgressRetried = false;
+      let fatal = false;
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      for (let attempt = 1; attempt <= 3 && !successResult && !fatal; attempt++) {
+        try {
+          const res = await Kawabata.submitOrder(payload);
+          if (res && res.status === 'success') {
+            successResult = res;
+          } else if (res && res.code === 'AUTH_REQUIRED' || res && res.code === 'SESSION_EXPIRED') {
+            lastError = new Error('LINEの認証が切れました。もう一度開き直してください');
+            fatal = true;
+          } else if (res && res.code === 'IN_PROGRESS') {
+            lastError = new Error(res.message || '前回の送信を処理中です。');
+            if (inProgressRetried) { fatal = true; break; }
+            inProgressRetried = true;
+            if (statusText) statusText.innerText = '処理状況を確認しています...';
+            await sleep(3000);
+            attempt--; // 同じIDで1回だけ再確認(通常の再送回数には数えない)
+          } else {
+            // BAD_REQUEST / RATE_LIMITED / CONFLICT など: 再送しても同じなので表示して終了
+            lastError = new Error((res && res.message) || '注文を受け付けられませんでした。');
+            fatal = true;
+          }
+        } catch (err) {
+          lastError = err;
+          if (attempt < 3) {
+            if (statusText) statusText.innerText = `通信を再試行しています (${attempt + 1}/3)...`;
+            await sleep(1500 * attempt);
+          }
         }
-        alert('注文エラー: ' + (err.message || '送信できませんでした'));
-        return;
       }
 
       overlay.classList.remove('active');
@@ -1406,7 +1469,9 @@
           msgText += `\n🔖 注文番号: ${successResult.orderId}\n`;
         }
 
-        // 正常完了時のみカートと受取不可日をリセット
+        // 正常完了時のみカートと受取不可日をリセット(次の注文は新しいIDにする)
+        currentClientOrderId = null;
+        currentClientOrderSig = '';
         Object.keys(cart).forEach(id => { cart[id] = 0; });
         selectedNgDates.clear();
         removeStorageItem(CART_CACHE_KEY);
@@ -1428,12 +1493,12 @@
         window.location.href = `https://line.me/R/oaMessage/${OFFICIAL_LINE_ID}/?${encodeURIComponent(msgText)}`;
       } else {
         // 全試行が失敗した場合: カート・受取不可日・入力内容は保持したまま案内
-        console.error("注文送信の全試行が失敗:", lastError);
+        Kawabata.debugLog("注文送信の全試行が失敗:", lastError);
         if (errBanner) {
           errBanner.style.display = 'block';
           const titleEl = document.getElementById('order-error-title');
           const descEl = document.getElementById('order-error-desc');
-          if (titleEl) titleEl.innerText = '⚠️ サーバーが混雑しているか、通信が不安定です';
+          if (titleEl) titleEl.innerText = fatal && lastError ? '⚠️ ' + lastError.message : '⚠️ サーバーが混雑しているか、通信が不安定です';
           if (descEl) descEl.innerHTML = `<strong>ご入力内容とカート（${orderItems.length}点）は保持されています。</strong><br>少し時間をおいて「今すぐ再送する」を押すか、右の「LINEで直接送る」からご注文ください。`;
         } else {
           alert(`【注文送信エラー】\n${lastError ? lastError.message : 'サーバーが混雑しております'}\n\n※カートと入力内容は保持されています。時間をおいて再度お試しください。`);

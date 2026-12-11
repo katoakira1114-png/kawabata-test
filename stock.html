@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file stock.html
   @title 在庫・生体管理コンソール（社内専用）
-  @version 2.6.0
-  @lastModified 2026-11-25 07:35:00 JST
-  @modifiedBy Antigravity AI
-  @note セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
+  @version 2.7.0
+  @lastModified 2026-12-11 15:00:00 JST
+  @modifiedBy Claude
+  @note v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -332,7 +332,7 @@
         <span class="admin-badge">社内専用</span>
       </div>
       <div class="header-actions">
-        <button class="btn-header" id="btn-issue-device-code" style="display:none; background:#0284c7; color:#fff;" onclick="issueSharedDeviceCode()" title="出荷作業用の共有端末コードを発行">🔑 端末コード</button>
+        <button class="btn-header" id="btn-issue-device-code" style="display:none; background:#0284c7; color:#fff;" title="出荷作業用の共有端末コードを発行">🔑 端末コード</button>
         <a href="picking.html" class="btn-header" title="出荷ピッキング画面へ">📦 ピッキング</a>
         <button class="btn-header refresh-btn" id="refresh-btn" onclick="fetchStockData()">
           <span class="spin-icon">🔄</span>
@@ -367,7 +367,7 @@
       </div>
 
       <div class="category-chips" id="category-chips">
-        <button class="chip-btn active" onclick="selectCategory('ALL')">すべて (<span id="cat-count-all">0</span>)</button>
+        <button class="chip-btn active" data-cat="ALL">すべて (<span id="cat-count-all">0</span>)</button>
       </div>
     </div>
 
@@ -607,39 +607,42 @@
     let editImageBase64 = "";
     let editImageName = "";
 
-    function escapeHtml(str) {
-      return Kawabata.escapeHtml(str);
+    // escapeHtml は下方の定義に一本化（旧: Kawabata.escapeHtml ラッパーとの二重定義を整理）
+
+    let appStarted = false;
+    let fetchInFlight = null;
+    let refetchAfterBusy = false;
+
+    function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+    // 画像URLは https のみ許可
+    function safeImgUrl(u) {
+      u = String(u == null ? '' : u).trim();
+      return u.indexOf('https://') === 0 ? u : '';
     }
 
     // 初期化
     window.addEventListener('DOMContentLoaded', () => {
-      // 社内スタッフ認証 (stock権限以上)
+      // カテゴリチップは data-cat＋委譲で処理（シート由来のカテゴリ名をJS文字列に埋め込まない）
+      document.getElementById('category-chips').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cat]');
+        if (btn) selectCategory(btn.dataset.cat);
+      });
+      // 端末コード発行は共通モーダルを使用
+      document.getElementById('btn-issue-device-code').addEventListener('click', () => Kawabata.issueSharedDeviceCode());
+
+      // 社内スタッフ認証 (stock権限以上)。callback は再ログイン後にも呼ばれるので冪等に作る
       Kawabata.initStaffAuth('stock', (staffInfo) => {
         console.log("[Stock] 認証完了:", staffInfo);
-        if (staffInfo && staffInfo.role === 'admin') {
-          const codeBtn = document.getElementById('btn-issue-device-code');
-          if (codeBtn) codeBtn.style.display = 'inline-flex';
-        }
-        fetchStockData();
+        const st = Kawabata.currentStaff() || staffInfo;
+        const codeBtn = document.getElementById('btn-issue-device-code');
+        if (codeBtn) codeBtn.style.display = (st && st.role === 'admin') ? 'inline-flex' : 'none';
+        appStarted = true;
+        fetchStockData(); // 取得中の重複は fetchInFlight で吸収
       });
 
       // クリップボードからの画像貼り付け（Ctrl+V）サポート
       window.addEventListener('paste', handleGlobalPaste);
     });
-
-    // 共有端末登録コード発行（管理者専用）
-    async function issueSharedDeviceCode() {
-      try {
-        const res = await Kawabata.apiCall('issueDeviceCode', {}, { auth: 'staff' });
-        if (res.status === 'success') {
-          alert(`【出荷作業場 共有端末登録コード】\n\n🔑 コード: ${res.code}\n\n※有効期限: 10分間（使い捨て）\n出荷作業場のタブレットの「共有端末コード入力」画面でこの6桁を入力してください。`);
-        } else {
-          alert('コード発行エラー: ' + (res.message || ''));
-        }
-      } catch (err) {
-        alert('コード発行エラー: ' + err.message);
-      }
-    }
 
     // ビュー切り替え
     function switchView(viewName) {
@@ -650,16 +653,27 @@
     }
 
     // 在庫データ取得
-    async function fetchStockData() {
+    function fetchStockData() {
+      if (fetchInFlight) return fetchInFlight;
+      fetchInFlight = doFetchStockData().finally(() => { fetchInFlight = null; });
+      return fetchInFlight;
+    }
+    async function doFetchStockData() {
       const btn = document.getElementById('refresh-btn');
       btn.classList.add('spinning');
 
       try {
         const data = await Kawabata.apiCall('getStockList', {}, { auth: 'staff' });
 
-        if (data.status === 'success') {
+        if (data && data.status === 'success') {
+          // 在庫送信中(デバウンス待ち含む)は、画面上の最新操作を上書きしないよう反映を見送り、完了後に再取得する
+          if (isStockBusy()) { refetchAfterBusy = true; return; }
           rawStockItems = data.items || [];
-          rawStockItems.forEach((it, i) => { it._rawIndex = i; });
+          rawStockItems.forEach((it, i) => {
+            it._rawIndex = i;
+            it.stock = num(it.stock);
+            it.serverStock = it.stock; // 読み込んだ時点の在庫数（expectedStock として送る）
+          });
           renderCategoryChips(data.categories || []);
           renderStockList();
 
@@ -667,11 +681,12 @@
           const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
           document.getElementById('refresh-time-text').innerText = timeStr;
         } else {
-          console.error("API Error:", data.message);
+          console.error("API Error:", data && data.message);
+          Kawabata.showToast('在庫一覧を取得できませんでした' + ((data && data.message) ? ': ' + data.message : ''), { type: 'error', duration: 5000 });
         }
       } catch (err) {
         console.error("fetchStockData error:", err);
-        showToast("⚠️ 通信エラーが発生しました");
+        Kawabata.showToast("⚠️ 通信エラーが発生しました", { type: 'error' });
       } finally {
         btn.classList.remove('spinning');
       }
@@ -680,7 +695,7 @@
     // カテゴリチップ描画
     function renderCategoryChips(categories) {
       const container = document.getElementById('category-chips');
-      let html = `<button class="chip-btn ${selectedCategory === 'ALL' ? 'active' : ''}" onclick="selectCategory('ALL')">すべて (<span id="cat-count-all">${rawStockItems.length}</span>)</button>`;
+      let html = `<button class="chip-btn ${selectedCategory === 'ALL' ? 'active' : ''}" data-cat="ALL">すべて (<span id="cat-count-all">${rawStockItems.length}</span>)</button>`;
 
       const catCounts = {};
       rawStockItems.forEach(it => {
@@ -690,7 +705,7 @@
       categories.forEach(cat => {
         const count = catCounts[cat] || 0;
         const isActive = selectedCategory === cat ? 'active' : '';
-        html += `<button class="chip-btn ${isActive}" onclick="selectCategory('${escapeHtml(cat)}')">${escapeHtml(cat)} (${count})</button>`;
+        html += `<button class="chip-btn ${isActive}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)} (${count})</button>`;
       });
 
       container.innerHTML = html;
@@ -698,9 +713,8 @@
 
     function selectCategory(cat) {
       selectedCategory = cat;
-      const chips = document.querySelectorAll('.chip-btn');
-      chips.forEach(btn => {
-        btn.classList.toggle('active', btn.innerText.startsWith(cat) || (cat === 'ALL' && btn.innerText.startsWith('すべて')));
+      document.querySelectorAll('#category-chips .chip-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cat === cat);
       });
       renderStockList();
     }
@@ -733,9 +747,9 @@
       // テキスト検索
       if (query) {
         filtered = filtered.filter(it => {
-          return it.name.toLowerCase().includes(query) ||
-                 (it.size || '').toLowerCase().includes(query) ||
-                 (it.id || '').toLowerCase().includes(query);
+          return String(it.name || '').toLowerCase().includes(query) ||
+                 String(it.size || '').toLowerCase().includes(query) ||
+                 String(it.id || '').toLowerCase().includes(query);
         });
       }
 
@@ -804,15 +818,15 @@
           `;
         }
 
-        const priceStr = it.isAsk ? 'ASK' : `¥${(it.price || 0).toLocaleString()}`;
-        const firstChar = (it.id || '').charAt(0).toUpperCase();
+        const priceStr = it.isAsk ? 'ASK' : `¥${num(it.price).toLocaleString()}`;
+        const firstChar = String(it.id || '').charAt(0).toUpperCase();
         let tierBadgeHtml = '';
         if (firstChar === 'A') tierBadgeHtml = `<span class="badge badge-tier-a">A限定</span>`;
         else if (firstChar === 'B') tierBadgeHtml = `<span class="badge badge-tier-b">B限定</span>`;
         else if (firstChar === 'C') tierBadgeHtml = `<span class="badge badge-tier-c">C限定</span>`;
 
         const imgList = (it.img || '').split(',').map(s => s.trim()).filter(Boolean);
-        const primaryImg = imgList[0] || '';
+        const primaryImg = safeImgUrl(imgList[0]);
         const imgCountBadge = imgList.length > 1 ? `<span class="img-count-badge">📷 ${imgList.length}</span>` : '';
 
         html += `
@@ -829,7 +843,7 @@
                 <div class="prod-name">${escapeHtml(it.name)}</div>
                 <div class="prod-meta">
                   <span>規格: ${escapeHtml(it.size || '規格なし')}</span>
-                  <span>容量: ${it.vol || 0}vol</span>
+                  <span>容量: ${num(it.vol)}vol</span>
                 </div>
                 <div class="prod-price">${priceStr}</div>
               </div>
@@ -839,7 +853,7 @@
               <div class="stock-display-wrap">
                 <span class="stock-label">現在庫:</span>
                 <div class="stock-direct-box">
-                  <input type="number" class="stock-input-direct ${isOut ? 'zero' : ''}" id="stock-input-${rawIdx}" value="${it.stock}" min="0" onkeydown="if(event.key==='Enter') saveDirectStock(${rawIdx})">
+                  <input type="number" class="stock-input-direct ${isOut ? 'zero' : ''}" id="stock-input-${rawIdx}" value="${num(it.stock)}" min="0" step="1" onkeydown="if(event.key==='Enter') saveDirectStock(${rawIdx})">
                   <span class="stock-unit">個</span>
                   <button type="button" class="btn-stock-save" id="btn-save-stock-${rawIdx}" onclick="saveDirectStock(${rawIdx})">確定</button>
                 </div>
@@ -861,80 +875,154 @@
       container.innerHTML = html;
     }
 
-    // 在庫数の直接入力・確定
+    // 在庫数の直接入力・確定（負数・小数・空欄は拒否）
     async function saveDirectStock(index) {
       const item = rawStockItems[index];
       if (!item) return;
       const inputEl = document.getElementById(`stock-input-${index}`);
       if (!inputEl) return;
-      const val = parseInt(inputEl.value, 10);
-      if (isNaN(val) || val < 0) {
-        alert("0以上の整数を入力してください。");
+      const raw = String(inputEl.value).trim();
+      if (!/^\d+$/.test(raw)) {
+        Kawabata.showToast("在庫は 0 以上の整数で入力してください（小数・負数・空欄は不可）", { type: 'error' });
         inputEl.value = item.stock;
         return;
       }
-      await applyStockUpdate(item, val, index);
+      const val = parseInt(raw, 10);
+      if (val > 1000000) {
+        Kawabata.showToast("在庫数が大きすぎます", { type: 'error' });
+        inputEl.value = item.stock;
+        return;
+      }
+      applyStockUpdate(item, val, index);
     }
 
-    // 在庫数の加減算
+    // 在庫数の加減算（連打はデバウンスして1回にまとめて送る）
     async function changeStock(index, delta) {
       const item = rawStockItems[index];
       if (!item) return;
-
-      const newStock = Math.max(0, item.stock + delta);
-      await applyStockUpdate(item, newStock, index);
+      applyStockUpdate(item, Math.max(0, num(item.stock) + delta), index);
     }
 
     // 在庫数の直接指定（0にする / 10補充する 等）
     async function setExactStock(index, exactValue) {
       const item = rawStockItems[index];
       if (!item) return;
-
-      await applyStockUpdate(item, exactValue, index);
+      applyStockUpdate(item, exactValue, index);
     }
 
-    // 在庫更新の通信＆楽観的UI
-    async function applyStockUpdate(item, newStock, index) {
-      if (navigator.vibrate) navigator.vibrate(30);
+    // ---- 在庫更新: 楽観的UI + デバウンス + expectedStock(CONFLICT対応) ----
+    const STOCK_DEBOUNCE_MS = 600;
 
-      const oldStock = item.stock;
-      item.stock = newStock;
-      
-      // 画面上の数値を即時書き換え
+    function isStockBusy() {
+      return rawStockItems.some(it => it._timer || it._sending);
+    }
+
+    function paintStockUI(item) {
+      const index = item._rawIndex;
       const inEl = document.getElementById(`stock-input-${index}`);
       if (inEl) {
-        inEl.value = newStock;
-        inEl.classList.toggle('zero', newStock <= 0);
+        inEl.value = item.stock;
+        inEl.classList.toggle('zero', item.stock <= 0);
       }
       const cardEl = document.getElementById(`p-card-${index}`);
-      if (cardEl) {
-        cardEl.classList.toggle('out-of-stock', newStock <= 0);
-      }
+      if (cardEl) cardEl.classList.toggle('out-of-stock', item.stock <= 0);
+    }
 
-      showToast(`📦 ${item.name} の在庫を ${newStock} に更新中...`);
+    function applyStockUpdate(item, newStock, index) {
+      if (navigator.vibrate) navigator.vibrate(30);
+      const wasOut = num(item.stock) <= 0;
+      item.stock = newStock;
+      paintStockUI(item);
+      // 売切⇔在庫あり でボタン表示(売切/補充+10)や並びが変わるので再描画
+      if (wasOut !== (newStock <= 0)) renderStockList();
 
+      clearTimeout(item._timer);
+      item._timer = setTimeout(() => {
+        item._timer = null;
+        flushStock(item);
+      }, STOCK_DEBOUNCE_MS);
+    }
+
+    async function flushStock(item, opts) {
+      opts = opts || {};
+      if (item._sending) { item._resend = true; return; } // 送信中は完了後にもう一度（最新値で）送る
+      const target = item.stock;
+      const expected = item.serverStock;
+      if (target === expected) { refreshAfterStock(); return; } // +1 → -1 などで結果的に変化なし
+      item._sending = true;
+      let conflict = false;
       try {
         const result = await Kawabata.apiCall('updateStock', {
           category: item.category,
           id: item.id,
           name: item.name,
           rowNumber: item.rowNumber,
-          stock: newStock
+          stock: target,
+          expectedStock: expected
         }, { auth: 'staff' });
 
-        if (result.status === 'success') {
-          showToast(`✅ ${item.name} 在庫: ${newStock}個 に保存完了`);
-        } else {
-          item.stock = oldStock;
+        if (result && result.status === 'success') {
+          const prev = (result.previousStock !== undefined) ? num(result.previousStock) : expected;
+          const now = (result.newStock !== undefined) ? num(result.newStock) : target;
+          item.serverStock = now; // 以降の expectedStock（連続操作でもCONFLICTにしない）
+          if (opts.isUndo) {
+            Kawabata.showToast(`↩ ${item.name} の在庫を元に戻しました（${prev} → ${now}）`, { type: 'info', duration: 3000 });
+          } else {
+            Kawabata.showToast(`${item.name} 在庫 ${prev} → ${now}`, {
+              type: 'success', duration: 6000, actionLabel: '元に戻す',
+              onAction: () => undoStock(item.category, item.id, prev)
+            });
+          }
+        } else if (result && result.code === 'CONFLICT') {
+          // 他の端末で在庫が変わっていた: 表示を最新の在庫に直す
+          conflict = true;
+          const cur = num(result.currentStock);
+          item.stock = cur;
+          item.serverStock = cur;
+          Kawabata.showToast(result.message || '他の端末で在庫が更新されていました。最新の在庫に直しました。', { type: 'error', duration: 8000 });
           renderStockList();
-          alert('更新失敗: ' + (result.message || ''));
+        } else {
+          item.stock = item.serverStock;
+          renderStockList();
+          Kawabata.showToast('在庫の更新に失敗しました: ' + ((result && result.message) || ''), { type: 'error', duration: 6000 });
         }
       } catch (err) {
         console.error("Stock update error:", err);
-        item.stock = oldStock;
+        // 通信エラー: 反映されたか不明なので表示を戻して最新を取り直す
+        item.stock = item.serverStock;
         renderStockList();
-        alert('通信エラーが発生しました。電波の良い場所でお試しください。');
+        refetchAfterBusy = true;
+        Kawabata.showToast('通信エラーが発生しました。電波の良い場所でお試しください。', { type: 'error', duration: 6000 });
+      } finally {
+        item._sending = false;
+        if (item._resend) {
+          item._resend = false;
+          if (!conflict && !item._timer) flushStock(item);
+        }
+        refreshAfterStock();
       }
+    }
+
+    function refreshAfterStock() {
+      if (refetchAfterBusy && !isStockBusy()) {
+        refetchAfterBusy = false;
+        fetchStockData();
+      }
+    }
+
+    // 「元に戻す」: previousStock へ。expectedStock は直前に成功した newStock（= item.serverStock）
+    function undoStock(category, id, prevStock) {
+      const item = rawStockItems.find(it => it.category === category && it.id === id);
+      if (!item) {
+        Kawabata.showToast('商品が見つかりません。一覧を更新してください。', { type: 'error' });
+        return;
+      }
+      clearTimeout(item._timer);
+      item._timer = null;
+      item.stock = prevStock;
+      paintStockUI(item);
+      renderStockList();
+      flushStock(item, { isUndo: true });
     }
 
     // ======================== 新規登録の画像ハンドリング（複数枚対応） ========================
@@ -1033,10 +1121,26 @@
       if (isAsk) priceInput.value = '';
     }
 
+    // 数値入力チェック（画面側）。エラー時は文言を返す、OKなら null
+    function validateProductNumbers(stockEl, priceEl, volEl, isAsk) {
+      const st = String(stockEl.value).trim();
+      if (!/^\d+$/.test(st)) return { el: stockEl, msg: '在庫は 0 以上の整数で入力してください（小数・負数・空欄は不可）' };
+      if (!isAsk) {
+        const pr = String(priceEl.value).trim();
+        if (pr === '' || priceEl.validity.badInput || !/^\d+(\.\d+)?$/.test(pr)) return { el: priceEl, msg: '単価は 0 以上の数字で入力してください（ASKの場合はASKにチェック）' };
+      }
+      const vo = String(volEl.value).trim();
+      if (volEl.validity.badInput || (vo !== '' && !/^\d+(\.\d+)?$/.test(vo))) return { el: volEl, msg: 'vol は 0 以上の数字で入力してください' };
+      return null;
+    }
+
     // 新規登録送信
     async function handleCreateProduct(e) {
       e.preventDefault();
       const submitBtn = document.getElementById('btn-submit-create');
+      if (submitBtn.disabled) return; // 二重送信防止
+      const verr = validateProductNumbers(document.getElementById('add-stock'), document.getElementById('add-price'), document.getElementById('add-vol'), document.getElementById('add-is-ask').checked);
+      if (verr) { Kawabata.showToast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
       submitBtn.disabled = true;
       submitBtn.innerText = '⏳ Google Driveに画像を保存して登録中...';
 
@@ -1044,10 +1148,10 @@
       const tier = document.getElementById('add-tier').value;
       const name = document.getElementById('add-name').value.trim();
       const size = document.getElementById('add-size').value.trim();
-      const stock = parseInt(document.getElementById('add-stock').value, 10) || 0;
+      const stock = parseInt(document.getElementById('add-stock').value, 10);
       const isAsk = document.getElementById('add-is-ask').checked;
-      const price = isAsk ? 0 : (parseFloat(document.getElementById('add-price').value) || 0);
-      const vol = parseFloat(document.getElementById('add-vol').value) || 100;
+      const price = isAsk ? 0 : parseFloat(document.getElementById('add-price').value);
+      const vol = document.getElementById('add-vol').value.trim() === '' ? 100 : parseFloat(document.getElementById('add-vol').value);
 
       try {
         const payload = {
@@ -1085,6 +1189,7 @@
     // ======================== 商品編集モーダル（複数枚対応） ========================
     let editExistingImageUrls = [];
     let editNewImages = [];
+    let editExpectedStock = 0; // 編集モーダルを開いた時点の在庫数（expectedStock として送る）
 
     function openEditModal(index) {
       const it = rawStockItems[index];
@@ -1096,6 +1201,7 @@
       document.getElementById('edit-name').value = it.name;
       document.getElementById('edit-size').value = it.size || '';
       document.getElementById('edit-stock').value = it.stock;
+      editExpectedStock = num(it.serverStock !== undefined ? it.serverStock : it.stock);
       document.getElementById('edit-vol').value = it.vol || 100;
 
       const askCb = document.getElementById('edit-is-ask');
@@ -1166,7 +1272,7 @@
       editExistingImageUrls.forEach((url, idx) => {
         html += `
           <div class="multi-preview-item">
-            <img src="${escapeHtml(url)}" alt="写真">
+            ${safeImgUrl(url) ? `<img src="${escapeHtml(safeImgUrl(url))}" alt="写真">` : '<div class="img-placeholder">🐟</div>'}
             <span class="multi-preview-num">既存${idx + 1}</span>
             <button type="button" class="multi-preview-remove" onclick="removeEditExistingImage(${idx})">✕</button>
           </div>
@@ -1196,6 +1302,9 @@
 
     async function submitEditProduct() {
       const saveBtn = document.getElementById('btn-save-edit');
+      if (saveBtn.disabled) return; // 二重送信防止
+      const verr = validateProductNumbers(document.getElementById('edit-stock'), document.getElementById('edit-price'), document.getElementById('edit-vol'), document.getElementById('edit-is-ask').checked);
+      if (verr) { Kawabata.showToast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
       saveBtn.disabled = true;
       saveBtn.innerText = '保存中...';
 
@@ -1204,10 +1313,10 @@
       const id = document.getElementById('edit-id').value;
       const name = document.getElementById('edit-name').value.trim();
       const size = document.getElementById('edit-size').value.trim();
-      const stock = parseInt(document.getElementById('edit-stock').value, 10) || 0;
-      const vol = parseFloat(document.getElementById('edit-vol').value) || 100;
+      const stock = parseInt(document.getElementById('edit-stock').value, 10);
+      const vol = document.getElementById('edit-vol').value.trim() === '' ? 100 : parseFloat(document.getElementById('edit-vol').value);
       const isAsk = document.getElementById('edit-is-ask').checked;
-      const price = isAsk ? 0 : (parseFloat(document.getElementById('edit-price').value) || 0);
+      const price = isAsk ? 0 : parseFloat(document.getElementById('edit-price').value);
 
       try {
         let uploadedUrls = [];
@@ -1232,6 +1341,7 @@
           name: name,
           size: size,
           stock: stock,
+          expectedStock: editExpectedStock,
           vol: vol,
           isAsk: isAsk,
           price: price,
@@ -1242,8 +1352,27 @@
 
         if (result.status === 'success') {
           closeEditModal();
-          showToast(`✅ ${name} の情報を更新しました`);
+          const prevS = (result.previousStock !== undefined) ? num(result.previousStock) : editExpectedStock;
+          const newS = (result.newStock !== undefined) ? num(result.newStock) : stock;
+          const target = rawStockItems.find(it => it.category === cat && it.id === id);
+          if (target) { target.stock = newS; target.serverStock = newS; }
+          if (prevS !== newS) {
+            Kawabata.showToast(`✅ ${name} の情報を更新しました（在庫 ${prevS} → ${newS}）`, {
+              type: 'success', duration: 6000, actionLabel: '在庫を元に戻す',
+              onAction: () => undoStock(cat, id, prevS)
+            });
+          } else {
+            Kawabata.showToast(`✅ ${name} の情報を更新しました`, { type: 'success' });
+          }
           fetchStockData();
+        } else if (result && result.code === 'CONFLICT') {
+          // 編集中に他端末で在庫が変わった: 最新の在庫を反映して再確認を促す
+          const cur = num(result.currentStock);
+          editExpectedStock = cur;
+          document.getElementById('edit-stock').value = cur;
+          const target = rawStockItems.find(it => it.category === cat && it.id === id);
+          if (target) { target.stock = cur; target.serverStock = cur; renderStockList(); }
+          Kawabata.showToast((result.message || '他の端末で在庫が更新されていました。') + ' 在庫欄を最新(' + cur + ')にしました。確認して再度保存してください。', { type: 'error', duration: 9000 });
         } else {
           alert('更新失敗: ' + (result.message || ''));
         }
@@ -1280,7 +1409,7 @@
       const counterEl = document.getElementById('gallery-counter');
       const thumbList = document.getElementById('gallery-thumb-list');
 
-      mainImg.src = currentGalleryImages[currentGalleryIdx] || '';
+      mainImg.src = safeImgUrl(currentGalleryImages[currentGalleryIdx]);
       counterEl.innerText = `${currentGalleryIdx + 1} / ${currentGalleryImages.length}`;
 
       if (currentGalleryImages.length <= 1) {
@@ -1292,7 +1421,7 @@
       currentGalleryImages.forEach((url, i) => {
         html += `
           <div class="multi-preview-item" style="cursor:pointer; width:50px; height:50px; ${i === currentGalleryIdx ? 'border:2px solid var(--primary);' : 'opacity:0.6;'}" onclick="setGalleryIndex(${i})">
-            <img src="${escapeHtml(url)}" alt="写真">
+            ${safeImgUrl(url) ? `<img src="${escapeHtml(safeImgUrl(url))}" alt="写真">` : ''}
           </div>
         `;
       });
@@ -1318,11 +1447,9 @@
         .replace(/'/g, '&#039;');
     }
 
+    // 旧ローカル実装は Kawabata.showToast に統一（互換のため薄いラッパーを残す）
     function showToast(msg) {
-      const box = document.getElementById('toast-box');
-      box.innerText = msg;
-      box.style.display = 'flex';
-      setTimeout(() => { box.style.display = 'none'; }, 3000);
+      Kawabata.showToast(msg, { duration: 3000 });
     }
   </script>
 </body>

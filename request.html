@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file request.html
   @title 生体リクエスト・受注採集要望フォーム
-  @version 2.6.0
-  @lastModified 2026-11-25 14:00:00 JST
+  @version 2.7.0
+  @lastModified 2026-12-11 15:00:00 JST
   @modifiedBy Claude
-  @note 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
+  @note v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -528,13 +528,14 @@
         const res = await Kawabata.getMyProfile();
         if (res && res.isRegistered && res.customer) {
           const c = res.customer;
-          if (c.name && !document.getElementById('req-name').value) {
+          // ログイン済みは顧客マスタ(本人)の値を優先して入力(localStorageの前回値より優先)
+          if (c.name) {
             document.getElementById('req-name').value = c.name;
           }
-          if (c.phone && !document.getElementById('req-phone').value) {
+          if (c.phone) {
             document.getElementById('req-phone').value = c.phone;
           }
-          if (c.prefecture && !document.getElementById('req-prefecture').value) {
+          if (c.prefecture) {
             document.getElementById('req-prefecture').value = c.prefecture;
           }
           if (statusEl) {
@@ -544,7 +545,7 @@
           }
         }
       } catch (err) {
-        console.warn("syncCustomerProfile skipped:", err);
+        Kawabata.debugLog("syncCustomerProfile skipped:", err);
       }
     }
 
@@ -563,7 +564,7 @@
 
       // LIFF初期化 (LIFF ID未設定のテスト環境ではスキップ)
       if (!LIFF_ID) {
-        console.warn('テスト用LIFF未設定のためLIFF初期化をスキップ');
+        Kawabata.debugLog('テスト用LIFF未設定のためLIFF初期化をスキップ');
         const hint0 = document.getElementById('uid-hint');
         if (hint0) hint0.innerText = 'テスト用LIFF未設定';
         return;
@@ -587,13 +588,15 @@
           await syncCustomerProfile();
         }
       } catch (liffErr) {
-        console.warn("LIFF init skipped or error:", liffErr);
+        Kawabata.debugLog("LIFF init skipped or error:", liffErr);
       }
     });
 
     // フォーム送信処理
+    let isSubmittingRequest = false; // 二重タップ防止
     async function submitRequest(event) {
       event.preventDefault();
+      if (isSubmittingRequest) return;
 
       const agree = document.getElementById('terms-agree').checked;
       if (!agree) {
@@ -634,7 +637,6 @@
       const deadline = document.getElementById('req-deadline').value;
       const totalBudget = document.getElementById('req-total-budget').value.trim();
       const notes = document.getElementById('req-notes').value.trim();
-      const uid = extractUserId();
 
       if (!name || !phone || !prefecture) {
         alert('お名前、電話番号、お届け先都道府県をすべて入力してください。');
@@ -657,19 +659,20 @@
         phone: phone,
         prefecture: prefecture,
         email: email,
-        lineUserId: uid,
+        // lineUserId は送らない(サーバーはIDトークンで本人確認する)
         agreedToTerms: agree
       };
 
       const overlay = document.getElementById('loading-overlay');
       const submitBtn = document.getElementById('submit-btn');
+      isSubmittingRequest = true;
       overlay.classList.add('active');
       submitBtn.disabled = true;
 
       try {
         const result = await Kawabata.submitSpecimenRequest(payload);
 
-        if (result.status === "success") {
+        if (result && result.status === "success") {
           // 成功画面への切り替え（フォールバック表示用）
           document.getElementById('request-form').style.display = 'none';
           document.getElementById('res-req-id').innerText = result.requestId || "受付完了";
@@ -716,7 +719,12 @@
           alert('リクエストが完了しました！\n(LINEアプリが入っている場合は、この後メッセージ画面が立ち上がります)');
           window.location.href = `https://line.me/R/oaMessage/@721pyqfn/?${encodeURIComponent(msgText)}`;
         } else {
-          alert('エラーが発生しました: ' + (result.message || '送信に失敗しました'));
+          // RATE_LIMITED 等: サーバーの message を表示。入力内容は残したままボタンを戻す(finally)
+          if (result && (result.code === 'AUTH_REQUIRED' || result.code === 'SESSION_EXPIRED')) {
+            alert('LINEの認証が切れました。もう一度開き直してください');
+          } else {
+            alert((result && result.message) || '送信に失敗しました。時間をおいてもう一度お試しください。');
+          }
         }
       } catch (err) {
         if (err.name === 'AbortError') {
@@ -727,6 +735,7 @@
       } finally {
         overlay.classList.remove('active');
         submitBtn.disabled = false;
+        isSubmittingRequest = false;
       }
     }
 
