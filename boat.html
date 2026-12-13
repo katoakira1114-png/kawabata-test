@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file boat.html
   @title 船上注文集計（採集リクエスト連動）
-  @version 2.8.0
+  @version 2.8.1
   @lastModified 2026-12-13 12:00:00 JST
   @modifiedBy Claude
-  @note v2.8.0: 見本データは ?debug=1 のときだけ・架空値・赤帯、一覧の3状態(読み込み中/失敗/0件)、完了行をその場に残す、店舗一括完了の確認、見送り、取り消し帯を上部に、急ぎ表示と急ぎ順、5分ごとの自動更新、送信キューの拒否/回数上限/sentAt、状態バー14px、横向き対応、ログアウト、版更新のお知らせ。 v2.7.0: collect.html を統合（採集完了の入力は boat.html に一本化）。品目ごとのステータス（payload: requestId/id/rowNumber/status/clientTs/species）、stale は表示を現在値に合わせ not_found はキューから外してお知らせ、完了直後に6秒の「元に戻す」トースト、送信キューを1キュー(kawabata_collect_sync_queue_v1)に統一（旧collect・旧boatキューを起動時に統合、同一品目は新しいclientTsの1件）、起動時/online/30秒ごとに自動送信（二重送信防止・認証エラー時は保持）、onclick文字列埋め込みを data-* 委譲に変更しescapeHtml漏れを解消、タップ領域48px以上、本番モードで見本データを出さない/検証用リセットはモック時のみ表示、initStaffAuthコールバック二重呼び出し対策。 セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
+  @note v2.8.1: ログアウト・未ログインでは依頼一覧のキャッシュを消す/描画しない(ログイン済みで保存セッションがあるときだけ描画)、送信待ちは FORBIDDEN/NO_ROLE/SESSION_EXPIRED で捨てず「権限の確認が必要（社長に連絡）」で保管し再ログイン後に再送、［削除］は確認付き、オンライン時の文言から「電波復帰時」を外す。 旧 v2.8.0: 見本データは ?debug=1 のときだけ・架空値・赤帯、一覧の3状態(読み込み中/失敗/0件)、完了行をその場に残す、店舗一括完了の確認、見送り、取り消し帯を上部に、急ぎ表示と急ぎ順、5分ごとの自動更新、送信キューの拒否/回数上限/sentAt、状態バー14px、横向き対応、ログアウト、版更新のお知らせ。 v2.7.0: collect.html を統合（採集完了の入力は boat.html に一本化）。品目ごとのステータス（payload: requestId/id/rowNumber/status/clientTs/species）、stale は表示を現在値に合わせ not_found はキューから外してお知らせ、完了直後に6秒の「元に戻す」トースト、送信キューを1キュー(kawabata_collect_sync_queue_v1)に統一（旧collect・旧boatキューを起動時に統合、同一品目は新しいclientTsの1件）、起動時/online/30秒ごとに自動送信（二重送信防止・認証エラー時は保持）、onclick文字列埋め込みを data-* 委譲に変更しescapeHtml漏れを解消、タップ領域48px以上、本番モードで見本データを出さない/検証用リセットはモック時のみ表示、initStaffAuthコールバック二重呼び出し対策。 セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -20,7 +20,7 @@
   <link rel="apple-touch-icon" href="assets/icons/icon-180.png">
   <meta name="theme-color" content="#005bac">
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.0"></script>
+  <script src="assets/common.js?v=2.8.1"></script>
   <style>
     /* ========================================================
        カラーパレット・テーマ変数
@@ -1461,7 +1461,7 @@
 
     <!-- オフライン未送信キュー通知バー -->
     <div id="offline-queue-banner" class="offline-queue-bar hidden">
-      <span id="offline-queue-text">⚠️ 未送信の更新: 0件（電波復帰時に自動送信）</span>
+      <span id="offline-queue-text">⚠️ 未送信の更新: 0件</span>
       <button type="button" data-act="resync" class="queue-resend-btn">今すぐ再送</button>
     </div>
   </div>
@@ -1711,6 +1711,7 @@
       renderAll();
       updateProblemBar();
       setupAutoRefresh();
+      setInterval(dropRequestsIfLoggedOut, 3000);
       setupSwUpdateNotice();
 
       // 最終更新表示
@@ -1747,12 +1748,33 @@
       return o;
     }
 
+    function hasStaffSession() {
+      try { return !!localStorage.getItem(Kawabata.Config.STORAGE_KEYS.STAFF_SESSION_TOKEN); } catch (e) { return false; }
+    }
+    // 依頼一覧のキャッシュを消す（未送信キューは残す）
+    function wipeRequestCache() {
+      try { localStorage.removeItem(STORAGE_KEY_REQUESTS); } catch (e) {}
+      requestsData = [];
+    }
+    // ログイン中だった端末でセッションが無効になった（トークンが消えた）ら、表示中の一覧も消す
+    function dropRequestsIfLoggedOut() {
+      if (dataSource === 'live' && !hasStaffSession() && requestsData.length > 0) {
+        wipeRequestCache();
+        fetchState = 'error';
+        fetchErrorMsg = 'ログインが必要です。ログインしてから［もう一度］を押してください。';
+        renderCategoryChips();
+        renderAll();
+      }
+    }
     function loadRequestsFromCache() {
       // 見本データは保存せず、毎回その場で作る（「記録は保存されません」）
       if (dataSource === 'mock') {
         requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS)).map(normalizeRequestItem);
         return;
       }
+      // 未ログイン(ログアウト後・セッション無効後)では前回の依頼一覧(依頼者名・電話・備考)を描画しない。
+      // 描画するのは、保存済みのセッションがあるとき（オフラインで直前までログインしていた場合も含む）だけ
+      if (!hasStaffSession()) { wipeRequestCache(); return; }
       try {
         const raw = localStorage.getItem(STORAGE_KEY_REQUESTS);
         requestsData = raw ? JSON.parse(raw).map(normalizeRequestItem) : [];
@@ -1855,6 +1877,7 @@
         species: q.species ? String(q.species) : '',
         tries: Number(q.tries) || 0,
         dead: !!q.dead,
+        held: q.held ? String(q.held) : '',
         lastError: q.lastError ? String(q.lastError) : ''
       };
     }
@@ -1937,6 +1960,17 @@
       saveSyncQueue(queue);
     }
 
+    // 権限・セッションの問題で送れず、端末に保管している記録（捨てない。再ログイン・権限の修正後に送り直す）
+    function getHeldQueue() {
+      return getSyncQueue().filter(q => q.held && !q.dead);
+    }
+    function holdEntry(id, clientTs, code) {
+      const queue = getSyncQueue();
+      const e = queue.find(q => q.id === id && q.clientTs === clientTs);
+      if (!e) return;
+      e.held = code || 'FORBIDDEN';
+      saveSyncQueue(queue);
+    }
     function describeEntry(e) {
       return `${e.species || e.id}を「${e.status}」`;
     }
@@ -1956,12 +1990,16 @@
       const queue = getPendingQueue();
       if (queue.length > 0) {
         banner.classList.remove('hidden');
-        if (authBlocked) {
+        if (getHeldQueue().length > 0) {
+          text.innerText = `🔐 未送信 ${queue.length}件は端末に保管中（再ログイン後に送り直します）`;
+        } else if (authBlocked) {
           text.innerText = `🔐 ログインが必要です：未送信 ${queue.length}件は端末に保管中`;
         } else if (isSyncing && navigator.onLine) {
           text.innerText = `⏳ 送信中: ${queue.length}件`;
+        } else if (!navigator.onLine) {
+          text.innerText = `📡 圏外：未送信 ${queue.length}件（つながったら自動で送ります）`;
         } else {
-          text.innerText = `⚠️ 未送信の更新: ${queue.length}件（電波復帰時に自動送信）`;
+          text.innerText = `⚠️ 未送信 ${queue.length}件（30秒ごとに自動で送り直します）`;
         }
       } else {
         banner.classList.add('hidden');
@@ -1975,7 +2013,11 @@
       if (!bar) return;
       const rejected = getRejected();
       const dead = getSyncQueue().filter(q => q.dead);
+      const held = getHeldQueue();
       let html = '';
+      if (held.length > 0) {
+        html += `<div class="pb-row"><span class="pb-text">権限の確認が必要です（社長に連絡）。権限が直ったら［もう一度］を押してください。</span><button type="button" data-act="retry-held">もう一度</button><button type="button" data-act="drop-held">削除</button></div>`;
+      }
       if (rejected.length > 0) {
         const first = `${rejected[0].species || rejected[0].id}を「${rejected[0].status}」`;
         html += `<div class="pb-row"><span class="pb-text">送れなかった記録が${rejected.length}件あります（${escapeHtml(first)}${rejected.length > 1 ? ' ほか' : ''}）。内容が受け付けられませんでした。</span><button type="button" data-act="dismiss-rejected">確認した</button></div>`;
@@ -1995,7 +2037,8 @@
     /**
      * キューを古い順に送信。reason: 'tap'|'manual'|'auth' はログイン誘導あり、それ以外はバックグラウンド(静か)
      * 結果: success=キューから外す / stale=外して表示を現在値に合わせる / not_found=外してトースト /
-     *       BAD_REQUEST・FORBIDDEN=外して「送れなかった記録」に回す /
+     *       BAD_REQUEST=外して「送れなかった記録」に回す /
+     *       FORBIDDEN・NO_ROLE・認証エラー(SESSION_EXPIRED 等)=捨てずに「権限の確認が必要」で保管（再ログイン後に再送） /
      *       認証エラー=キューを残して中断 / その他のエラー応答=回数を数えて残す（10回超で「送れない記録」）/ 通信失敗=残す（数えない）
      */
     async function processSyncQueue(reason) {
@@ -2020,6 +2063,8 @@
         while (!halted) {
           const todo = getPendingQueue()
             .filter(q => attempted.get(q.id) !== q.clientTs)
+            // 権限待ちで保管中の記録は、再ログイン後・手動のときだけ送り直す（裏で30秒ごとに叩かない）
+            .filter(q => !q.held || reason === 'auth' || reason === 'manual' || reason === 'tap')
             .sort((a, b) => a.clientTs - b.clientTs);
           if (todo.length === 0) break;
 
@@ -2047,6 +2092,7 @@
 
             if (isAuthError(res)) {
               authBlocked = true;
+              holdEntry(item.id, item.clientTs, res.code);
               halted = true; // キューは消さない
               break;
             }
@@ -2072,7 +2118,11 @@
             } else if (res && (res.status === 'not_found' || (res.status === 'error' && res.code === 'NOT_FOUND'))) {
               removeFromSyncQueue(item.id, item.clientTs);
               notFoundNames.push(item.species || (local && local.species) || item.id);
-            } else if (res && res.status === 'error' && (res.code === 'BAD_REQUEST' || res.code === 'FORBIDDEN')) {
+            } else if (res && res.status === 'error' && (res.code === 'FORBIDDEN' || res.code === 'NO_ROLE')) {
+              // 権限の設定ミスかもしれない：捨てずに保管し、「権限の確認が必要（社長に連絡）」で知らせる
+              holdEntry(item.id, item.clientTs, res.code);
+              halted = true;
+            } else if (res && res.status === 'error' && res.code === 'BAD_REQUEST') {
               // 何度送っても通らない：キューから外して知らせる
               removeFromSyncQueue(item.id, item.clientTs);
               addRejected(item, res.code);
@@ -2218,6 +2268,7 @@
           }
           if (!silent) showToast(`✅ 採集リクエストシートから${requestsData.length}件を受信しました`);
         } else if (isAuthError(data)) {
+          if (!hasStaffSession()) wipeRequestCache();
           fail('ログインが必要です。ログインしてから［もう一度］を押してください。');
         } else {
           fail((data && data.message && /[ぁ-んァ-ヶ一-龠]/.test(data.message)) ? data.message : '依頼の一覧を読み込めませんでした。しばらくしてからもう一度お試しください。');
@@ -2978,10 +3029,11 @@
       }
     }
 
-    function doLogout() {
+    async function doLogout() {
       const n = getPendingQueue().length;
       if (n > 0 && !confirm(`未送信の記録が${n}件あります。端末には残り、次にログインしたときに送ります。ログアウトしますか？`)) return;
-      Kawabata.staffLogout();
+      await Kawabata.staffLogout();
+      if (!hasStaffSession()) wipeRequestCache(); // ログアウトしたら依頼一覧も消す（未送信キューは残る）
     }
 
     function resetAllStatusForTest() {
@@ -3043,7 +3095,23 @@
           updateQueueBanner();
           processSyncQueue('manual');
         }
+        else if (act === 'retry-held') {
+          authBlocked = false;
+          updateQueueBanner();
+          processSyncQueue('manual');
+        }
+        else if (act === 'drop-held') {
+          const n = getHeldQueue().length;
+          if (!confirm(`権限の確認待ちの記録 ${n}件を削除します。元に戻せません。削除しますか？`)) return;
+          const q = getSyncQueue();
+          q.filter(e => e.held).forEach(e => localOps.delete(e.id));
+          saveSyncQueue(q.filter(e => !e.held));
+          updateQueueBanner();
+          fetchRequests(true, true);
+        }
         else if (act === 'drop-dead') {
+          const n = getSyncQueue().filter(e => e.dead).length;
+          if (!confirm(`送れない記録 ${n}件を削除します。元に戻せません。削除しますか？`)) return;
           const q = getSyncQueue();
           q.filter(e => e.dead).forEach(e => localOps.delete(e.id));
           saveSyncQueue(q.filter(e => !e.dead));

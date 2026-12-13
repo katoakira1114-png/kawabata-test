@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file picking.html
   @title 出荷ピッキング管理コンソール（社内専用）
-  @version 2.8.0
+  @version 2.8.1
   @lastModified 2026-12-13 15:00:00 JST
   @modifiedBy Claude
-  @note v2.8.0: 発送LINEボタン削除、出荷は notify:false で先に送り10秒の取り消し猶予後に sendShipNotice(通知結果の表示・通知未達の印)、未チェック確認、スマホ幅のヘッダー/フィルター/追加モーダルの崩れ修正、古い一覧では出荷不可、チェックの保存キーに日付・必要数・行番号、裏画面では自動更新停止、本番シートへのリンク削除、タップ領域44px・文字12px・入力16px・コントラスト、clientItemId送信、拡大禁止の解除。 旧 v2.7.0: 出荷トグルを楽観的UI+元に戻す(notify:false)化、一覧をlocalStorageにキャッシュして即表示(SWR)、addOrderItem二重送信防止と在庫不足warning表示、スタッフ名/ログアウト表示、initStaffAuth二重呼び出し対策、innerHTML内のonclick文字列埋め込みをdata属性+イベント委譲へ置換しescape漏れ(PDF URL許可リスト/tel/数値)を修正。 旧: addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
+  @note v2.8.1: 出荷通知の状態(pending/sent/failed/no_uid/disabled/handled/quota/legacy/cancelled)に対応、通知未達は1つの帯にまとめて絞り込み、「連絡した」はサーバー(markNoticeHandled)に記録、未発送の今日の分を上・通知未達を一番下、取り消しの帯は常に1枚(新しい出荷で前の通知を即確定)、LINE月上限の警告、電話追加の初期単価は店の掛率適用後・納品書の作り直しボタン、タップ領域44px、読み込み中の数字は「–」。 旧 v2.8.0: 発送LINEボタン削除、出荷は notify:false で先に送り10秒の取り消し猶予後に sendShipNotice(通知結果の表示・通知未達の印)、未チェック確認、スマホ幅のヘッダー/フィルター/追加モーダルの崩れ修正、古い一覧では出荷不可、チェックの保存キーに日付・必要数・行番号、裏画面では自動更新停止、本番シートへのリンク削除、タップ領域44px・文字12px・入力16px・コントラスト、clientItemId送信、拡大禁止の解除。 旧 v2.7.0: 出荷トグルを楽観的UI+元に戻す(notify:false)化、一覧をlocalStorageにキャッシュして即表示(SWR)、addOrderItem二重送信防止と在庫不足warning表示、スタッフ名/ログアウト表示、initStaffAuth二重呼び出し対策、innerHTML内のonclick文字列埋め込みをdata属性+イベント委譲へ置換しescape漏れ(PDF URL許可リスト/tel/数値)を修正。 旧: addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>川畑水産 社内専用 ピッキング管理システム</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.0"></script>
+  <script src="assets/common.js?v=2.8.1"></script>
   <style>
     :root {
       --primary: #005bac;
@@ -129,6 +129,15 @@
     .notice-failed-box { background: #fee2e2; color: #7f1d1d; border: 1px solid #fca5a5; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.9rem; }
     .nf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-top: 1px dashed #fca5a5; padding-top: 4px; margin-top: 4px; }
     .btn-nf-done { min-height: 44px; padding: 0 14px; border: 1px solid #991b1b; background: #fff; color: #991b1b; border-radius: 6px; font-weight: bold; font-size: 0.9rem; cursor: pointer; }
+    .notice-agg { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-align:left; background:#fee2e2; color:#7f1d1d; border:1px solid #fca5a5; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:0.95rem; font-weight:bold; min-height:48px; cursor:pointer; font-family:inherit; }
+    .notice-agg .go { flex:none; color:#991b1b; text-decoration:underline; font-size:0.85rem; }
+    .notice-mode { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#e0f2fe; color:#075985; border:1px solid #7dd3fc; border-radius:10px; padding:8px 12px; margin-bottom:12px; font-size:0.9rem; font-weight:bold; }
+    .notice-mode button { min-height:44px; padding:0 14px; border:1px solid #0369a1; background:#fff; color:#0369a1; border-radius:6px; font-weight:bold; cursor:pointer; }
+    .quota-line { background:#fef3c7; color:#78350f; border:1px solid #f59e0b; border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:0.85rem; font-weight:bold; }
+    .quota-line.over { background:#fee2e2; color:#7f1d1d; border-color:#fca5a5; }
+    .btn-handled { background:#fff; color:#475569; border:1px solid #94a3b8; }
+    .btn-invoice-redo { background:#fff7ed; color:#9a3412; border:1px solid #fdba74; }
+    .ask-label { min-height:44px; padding:0 4px; }
     .stale-banner { background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 0.85rem; font-weight: bold; }
 
     /* 受取不可日・備考アラート */
@@ -396,8 +405,8 @@
   </header>
   <div class="tabs-bar">
     <div class="nav-tabs">
-      <button type="button" class="tab-btn active" id="tab-orders" onclick="switchTab('orders')">📦 店舗・注文別 (<span id="unshipped-order-count">0</span>)</button>
-      <button type="button" class="tab-btn" id="tab-summary" onclick="switchTab('summary')">🐠 生体集約・合計 (<span id="total-specimen-count">0</span>)</button>
+      <button type="button" class="tab-btn active" id="tab-orders" onclick="switchTab('orders')">📦 店舗・注文別 (<span id="unshipped-order-count">–</span>)</button>
+      <button type="button" class="tab-btn" id="tab-summary" onclick="switchTab('summary')">🐠 生体集約・合計 (<span id="total-specimen-count">–</span>)</button>
     </div>
   </div>
 
@@ -413,18 +422,19 @@
 
   <div class="container">
     <div class="stale-banner" id="stale-banner" style="display:none;"></div>
+    <div id="quota-line"></div>
     <!-- 集計サマリー -->
     <div class="stats-card">
       <div>
-        <div class="stat-val" id="stat-orders-val">0</div>
+        <div class="stat-val" id="stat-orders-val">–</div>
         <div class="stat-label">未出荷 注文数</div>
       </div>
       <div>
-        <div class="stat-val" id="stat-items-val">0</div>
+        <div class="stat-val" id="stat-items-val">–</div>
         <div class="stat-label">未出荷 合計点数</div>
       </div>
       <div>
-        <div class="stat-val" id="stat-species-val">0</div>
+        <div class="stat-val" id="stat-species-val">–</div>
         <div class="stat-label">対象 生体種数</div>
       </div>
     </div>
@@ -523,7 +533,7 @@
             <div>
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
                 <label class="input-label" style="margin-bottom:0;">3. 単価 / 合計金額</label>
-                <label style="font-size:0.78rem; display:flex; align-items:center; gap:4px; cursor:pointer;">
+                <label class="ask-label" style="font-size:0.78rem; display:flex; align-items:center; gap:4px; cursor:pointer;">
                   <input type="checkbox" id="confirmed-is-ask" onchange="onAskToggle()" style="width:22px;height:22px;"> ASK (要問合せ)
                 </label>
               </div>
@@ -538,6 +548,7 @@
                 </div>
               </div>
               <div class="price-hint" id="price-hint"></div>
+              <div id="rate-hint" style="font-size:0.8rem; color:#475569; margin-top:3px;"></div>
             </div>
           </div>
         </div>
@@ -587,11 +598,14 @@
     const PICKING_CACHE_KEY = 'kawabata_picking_cache_v1';
     const CHECKS_KEY = 'kawabata_picking_checks_v2';
     const SUMMARY_CHECKS_KEY = 'kawabata_summary_checks_v2';
-    const NOTICE_FAILED_KEY = 'kawabata_notice_failed_v1';
+    const NOTICE_FAILED_KEY = 'kawabata_notice_failed_v1'; // 旧版の端末内「連絡した」記憶。v2.8.1 からは使わず、起動時に消す
+    const PENDING_GRACE_MS = 2 * 60 * 1000; // 通知待ち(pending)を未達と見なすまでの時間
     const CACHE_MAX_AGE_MS = 10 * 60 * 1000;
     const UNDO_MS = 10000;
 
-    let noticeFailed = {};        // 「連絡した」を押した注文 { orderId: { ts, ack:true } }（表示を静めるだけ。通知未達の判定はサーバーの noticeStatus）
+    let lineQuota = null;         // サーバーの lineQuota {exceeded, sentThisMonth, limit}
+    let noticeOnly = false;       // 「通知が届いていない注文」だけに絞り込み中
+    let noticeErrToast = null;    // 通知失敗のお知らせは1枚だけ
     const noticeInFlight = {};    // 通知を送っている最中の注文
     const beaconSentAt = {};      // 画面を離れるときにビーコンで送った注文の時刻
 
@@ -632,8 +646,8 @@
     window.addEventListener('DOMContentLoaded', () => {
       checkedItemsMap = loadChecks(CHECKS_KEY);
       pickedSummaryMap = loadChecks(SUMMARY_CHECKS_KEY);
-      try { noticeFailed = JSON.parse(localStorage.getItem(NOTICE_FAILED_KEY) || '{}') || {}; } catch (e) { noticeFailed = {}; }
-      Object.keys(noticeFailed).forEach(k => { const v = noticeFailed[k]; if (!v || typeof v !== 'object' || Date.now() - (v.ts || 0) > 3 * 86400000) delete noticeFailed[k]; });
+      try { localStorage.removeItem(NOTICE_FAILED_KEY); } catch (e) {}   // 「連絡した」はサーバーに記録する(端末の記憶はやめた)
+      try { localStorage.removeItem('kawabata_invoice_stale_v1'); } catch (e) {}   // 旧版の端末内の印は使わない(サーバーの invoiceStale を使う)
 
       bindDelegatedEvents(); // DOMContentLoaded は1回だけ。innerHTML内の onclick の代わりに委譲で処理する
 
@@ -699,8 +713,11 @@
         if (act === 'check-item') toggleItemCheck(orderId, parseInt(el.dataset.idx, 10));
         else if (act === 'add-item') openAddFishModal(orderId, el.dataset.customerName);
         else if (act === 'ship') toggleOrderStatus(orderId, el.dataset.set === '1');
-        else if (act === 'notice-done') { noticeFailed[orderId] = { ts: Date.now(), ack: true }; persistNoticeFailed(); renderOrders(); }
+        else if (act === 'notice-done') markNoticeHandled(orderId);
         else if (act === 'resend-notice') resendNotice(orderId);
+        else if (act === 'notice-filter') { noticeOnly = true; renderOrders(); window.scrollTo(0, 0); }
+        else if (act === 'notice-filter-off') { noticeOnly = false; renderOrders(); }
+        else if (act === 'invoice-redo') regenerateInvoice(orderId);
       });
       document.getElementById('summary-container').addEventListener('click', (e) => {
         const retry = e.target.closest('[data-action="reload"]');
@@ -721,7 +738,7 @@
       try {
         const showAll = document.getElementById('status-filter').value !== 'unshipped';
         localStorage.setItem(PICKING_CACHE_KEY, JSON.stringify({
-          ts: lastFetchTs || Date.now(), showAll: showAll, orders: rawOrders, totalSummary: rawTotalSummary
+          ts: lastFetchTs || Date.now(), showAll: showAll, orders: rawOrders, totalSummary: rawTotalSummary, lineQuota: lineQuota
         }));
       } catch (e) {}
     }
@@ -737,6 +754,7 @@
         if (c.showAll !== showAll) return;
         rawOrders = c.orders;
         rawTotalSummary = c.totalSummary || [];
+        lineQuota = c.lineQuota || null;
         lastFetchTs = c.ts || 0;
         showingCache = true;
         const d = new Date(c.ts);
@@ -769,6 +787,11 @@
     function safeTel(t) {
       return String(t == null ? '' : t).replace(/[^0-9+\-]/g, '');
     }
+    // 画面に出す文は日本語だけ。英語の例外文(Failed to fetch など)は出さない
+    function jpMsg(m, fallback) {
+      const t = String(m == null ? '' : m);
+      return /[\u3040-\u30ff\u4e00-\u9fff]/.test(t) ? t : fallback;
+    }
     function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 
     // タブ切り替え
@@ -789,12 +812,12 @@
         const el = document.getElementById('last-sync-label');
         el.style.cursor = 'pointer';
         el.onclick = () => { el.onclick = null; el.style.cursor = ''; fetchPickingData(); };
-        toast('最新の一覧を取得できませんでした: ' + message, { type: 'error', duration: 5000 });
+        toast('最新の一覧を取得できませんでした。電波を確認してください', { type: 'error', duration: 5000 });
         return;
       }
       const html = '<div class="empty-state"><div class="empty-icon">⚠️</div>' +
         '<div>データを読み込めませんでした</div>' +
-        '<div style="font-size:0.85rem;color:#475569;margin:8px 0;word-break:break-all;">' + escapeHtml(String(message)) + '</div>' +
+        '<div style="font-size:0.85rem;color:#475569;margin:8px 0;word-break:break-all;">' + escapeHtml(jpMsg(message, '電波の良い場所でもう一度お試しください')) + '</div>' +
         '<button type="button" data-action="reload" style="padding:12px 24px;min-height:48px;border:none;border-radius:8px;background:#005bac;color:#fff;font-weight:bold;font-size:1rem;cursor:pointer;">再読み込み</button></div>';
       const o = document.getElementById('orders-container');
       const m = document.getElementById('summary-container');
@@ -825,6 +848,7 @@
           if (pendingShipOps > 0 || mySeq !== fetchSeq || touchAtStart !== shipTouch) return;
           rawOrders = data.orders || [];
           rawTotalSummary = data.totalSummary || [];
+          lineQuota = data.lineQuota || null;
           showingCache = false;
           cacheStale = false;
           lastFetchTs = Date.now();
@@ -877,6 +901,7 @@
     function handleFilterChange() { fetchPickingData(); }
 
     function renderCurrentView() {
+      renderQuotaLine();
       if (currentTab === 'orders') {
         renderOrders();
       } else {
@@ -901,9 +926,11 @@
       const query = document.getElementById('search-input').value.trim().toLowerCase();
       const filter = document.getElementById('status-filter').value;
 
+      if (noticeOnly && !rawOrders.some(noticeMissing)) noticeOnly = false;
       let filtered = rawOrders.filter(o => {
-        if (filter === 'unshipped' && o.isShipped && !noticeMissing(o)) return false; // 通知未達の出荷済みは未発送の一覧にも出す
-        if (filter === 'shipped' && !o.isShipped) return false;
+        if (noticeOnly) { if (!noticeMissing(o)) return false; }
+        else if (filter === 'unshipped' && o.isShipped && !noticeMissing(o)) return false; // 通知未達(failed/quota/2分たったpending)の出荷済みだけ未発送の一覧にも出す
+        else if (filter === 'shipped' && !o.isShipped) return false;
         if (query) {
           const matchName = String(o.customerName || '').toLowerCase().includes(query);
           const matchId = String(o.orderId || '').toLowerCase().includes(query);
@@ -913,8 +940,12 @@
         return true;
       });
 
+      // 並び: 未発送(今日の分が先)→ 出荷済み → 通知未達の出荷済み(一番下)。同じ区分の中は元の順
+      filtered = filtered.map((o, i) => ({ o: o, i: i, g: orderGroup(o) }))
+        .sort((a, b) => (a.g - b.g) || (a.i - b.i)).map(x => x.o);
+
       if (filtered.length === 0) {
-        container.innerHTML = failedBannerHtml() + `
+        container.innerHTML = noticeBannerHtml() + `
           <div class="empty-state">
             <div class="empty-icon">🎉</div>
             <div style="font-weight:bold; font-size:1.05rem;">未出荷の注文はありません</div>
@@ -925,7 +956,7 @@
       }
 
       const locked = shipLocked();
-      container.innerHTML = failedBannerHtml() + filtered.map(order => {
+      container.innerHTML = noticeBannerHtml() + filtered.map(order => {
         const isShipped = !!order.isShipped;
         const ngAlertHtml = order.ngDates ? `
           <div class="ng-alert">
@@ -956,8 +987,16 @@
 
         const missing = noticeMissing(order);
         const failedBadge = missing ? '<span class="status-badge notice-failed">⚠️ 通知未達</span>' : '';
-        const resendBtn = missing
+        const quotaOver = !!(lineQuota && lineQuota.exceeded) || order.noticeStatus === 'quota';
+        const resendBtn = (missing && !quotaOver)
           ? `<button type="button" class="btn-action btn-resend-notice" data-action="resend-notice" data-order-id="${escapeHtml(order.orderId)}">🔔 通知を再送</button>`
+          : '';
+        const handledBtn = missing
+          ? `<button type="button" class="btn-action btn-handled" data-action="notice-done" data-order-id="${escapeHtml(order.orderId)}">📞 連絡した</button>`
+          : '';
+        // 納品書のボタンはサーバーの印(invoiceStale)で出す。端末の記憶には頼らない(別の端末でも出る)
+        const invoiceBtn = order.invoiceStale
+          ? `<button type="button" class="btn-action btn-invoice-redo" data-action="invoice-redo" data-order-id="${escapeHtml(order.orderId)}">🧾 ${order.invoiceMissing ? '納品書を作る' : '納品書を作り直す'}</button>`
           : '';
 
         return `
@@ -967,7 +1006,7 @@
                 <div class="order-cust-name">🏢 ${escapeHtml(order.customerName)} 様</div>
                 <div class="order-meta-info">
                   ${escapeHtml(order.orderId)} | 📅 ${escapeHtml(order.orderDate)}
-                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(safeTel(order.phone))}" style="color:#0369a1; text-decoration:underline; display:inline-block; padding:12px 0;">${escapeHtml(order.phone)}</a>` : ''}
+                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(safeTel(order.phone))}" style="color:#0369a1; text-decoration:underline; display:inline-block; padding:12px 0; min-height:44px; box-sizing:border-box;">${escapeHtml(order.phone)}</a>` : ''}
                 </div>
               </div>
               <div class="order-badges">
@@ -990,7 +1029,9 @@
 
             <div class="order-actions">
               ${isSafeDocUrl(order.pdfUrl) ? `<a href="${escapeHtml(order.pdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn-action btn-pdf">📄 納品書</a>` : ''}
+              ${invoiceBtn}
               ${resendBtn}
+              ${handledBtn}
               <button type="button" class="btn-action btn-ship-toggle ${isShipped ? 'is-shipped' : ''}" data-action="ship" data-order-id="${escapeHtml(order.orderId)}" data-set="${isShipped ? '0' : '1'}" ${locked ? 'disabled' : ''}>
                 ${isShipped ? '↩ 未発送に戻す' : '📦 発送完了にする'}
               </button>
@@ -1000,18 +1041,41 @@
       }).join('');
     }
 
-    // LINE でお知らせできなかった注文の一覧（電話で連絡したら「連絡した」で消す）
-    function failedBannerHtml() {
-      // サーバーの通知ログ(order.noticeStatus)から作る。この端末の保存には頼らない
-      const list = rawOrders.filter(o => noticeMissing(o) && !(noticeFailed[o.orderId] && noticeFailed[o.orderId].ack));
-      if (!list.length) return '';
-      return '<div class="notice-failed-box">' +
-        '<div style="font-weight:bold; margin-bottom:6px;">⚠️ 通知未達（LINE でお知らせできていません）</div>' +
-        list.map(o => {
-          const tel = o.phone ? ` <a href="tel:${escapeHtml(safeTel(o.phone))}" style="color:#7f1d1d; font-weight:bold; display:inline-block; padding:12px 4px;">📞 ${escapeHtml(o.phone)}</a>` : '';
-          return `<div class="nf-row"><span style="min-width:0;">${escapeHtml(o.customerName || o.orderId)} 様 <span style="font-size:0.8rem;">(${escapeHtml(o.orderId)})</span>${tel}</span>` +
-            `<button type="button" class="btn-nf-done" data-action="notice-done" data-order-id="${escapeHtml(o.orderId)}">連絡した</button></div>`;
-        }).join('') + '</div>';
+    // 注文の並びの区分: 0=未発送(今日の分が先) / 1=出荷済み / 2=通知未達の出荷済み(一番下)
+    function isTodayOrder(o) {
+      const d = String(o.orderDate || '');
+      const m = d.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+      if (!m) return false;
+      const t = new Date();
+      return +m[1] === t.getFullYear() && +m[2] === t.getMonth() + 1 && +m[3] === t.getDate();
+    }
+    function orderGroup(o) {
+      if (!o.isShipped) return isTodayOrder(o) ? 0 : 0.5;
+      return noticeMissing(o) ? 2 : 1;
+    }
+
+    // 通知が届いていない注文は、注文ごとに積まず1つの帯にまとめる（押すとその注文だけに絞り込む）
+    function noticeBannerHtml() {
+      const n = rawOrders.filter(noticeMissing).length;
+      if (noticeOnly) {
+        return '<div class="notice-mode"><span>通知が届いていない注文だけを表示中（' + n + '件）</span>' +
+          '<button type="button" data-action="notice-filter-off">全部に戻す</button></div>';
+      }
+      if (!n) return '';
+      return '<button type="button" class="notice-agg" data-action="notice-filter"><span>⚠️ 通知が届いていない注文が ' + n + ' 件</span><span class="go">見る</span></button>';
+    }
+    // LINE の月の上限（80%から1行・超えたら電話の案内）
+    function renderQuotaLine() {
+      const el = document.getElementById('quota-line');
+      if (!el) return;
+      const q = lineQuota;
+      if (q && q.exceeded) {
+        el.innerHTML = '<div class="quota-line over">今月のLINE通知は上限です。お客様へは電話で</div>';
+      } else if (q && Number(q.limit) > 0 && Number(q.sentThisMonth) / Number(q.limit) >= 0.8) {
+        el.innerHTML = '<div class="quota-line">今月のLINE通知が残りわずか（' + escapeHtml(Number(q.sentThisMonth)) + '/' + escapeHtml(Number(q.limit)) + '）</div>';
+      } else {
+        el.innerHTML = '';
+      }
     }
 
     // 2. 生体・品目合計ピッキング一覧の描画
@@ -1100,22 +1164,21 @@
       saveChecks();
     }
 
-    function persistNoticeFailed() {
-      try { localStorage.setItem(NOTICE_FAILED_KEY, JSON.stringify(noticeFailed)); } catch (e) {}
-    }
     // 通知結果を画面の注文にも反映する（次の取得でサーバーの値に置き換わる）
     function setNoticeStatus(orderId, st) {
       const o = rawOrders.find(x => x.orderId === orderId);
-      if (o) o.noticeStatus = st;
-      if (st === 'sent' || st === 'already_sent') { delete noticeFailed[orderId]; persistNoticeFailed(); }
+      if (o) { o.noticeStatus = st; o.noticeAt = Date.now(); }
     }
-    // 出荷済みなのに通知が届いていない注文か（通知待ち・送信中・ビーコン送信直後は除く。古いサーバー応答で noticeStatus が無いときは判定しない）
+    // 出荷済みなのに通知が届いていない注文か。failed / quota と、2分以上たった pending だけ。
+    // （相手の10秒猶予中・送信中・ビーコン送信直後は除く。no_uid / disabled / handled / sent / legacy は出荷済みとして普通に扱う）
     function noticeMissing(order) {
       if (!order || !order.isShipped) return false;
       if (pendingNotices[order.orderId] || noticeInFlight[order.orderId]) return false;
       if (beaconSentAt[order.orderId] && Date.now() - beaconSentAt[order.orderId] < 30000) return false;
       const st = order.noticeStatus;
-      return st === '' || st === 'failed' || st === 'no_uid';
+      if (st === 'failed' || st === 'quota') return true;
+      if (st === 'pending') { const at = Number(order.noticeAt) || 0; return at > 0 && Date.now() - at > PENDING_GRACE_MS; }
+      return false;
     }
     async function resendNotice(orderId) {
       if (noticeInFlight[orderId]) return;
@@ -1132,14 +1195,60 @@
       }
       renderOrders();
     }
+    // 「連絡した」: サーバーの通知ログに記録する（全端末で消える）
+    async function markNoticeHandled(orderId) {
+      if (noticeInFlight[orderId]) return;
+      noticeInFlight[orderId] = true;
+      renderOrders();
+      try {
+        const result = await Kawabata.apiCall('markNoticeHandled', { orderId: orderId }, { auth: 'staff' });
+        if (result && result.status === 'success') {
+          setNoticeStatus(orderId, 'handled');
+        } else {
+          toast(jpMsg(result && result.message, '記録できませんでした。もう一度押してください'), { type: 'error', duration: 5000 });
+        }
+      } catch (err) {
+        toast('記録できませんでした。電波を確認してもう一度押してください', { type: 'error', duration: 5000 });
+      }
+      delete noticeInFlight[orderId];
+      renderOrders();
+      fetchPickingData();
+    }
+    // 納品書の作り直し（電話追加のあと・作成に失敗した注文）
+    const invoiceBusy = {};
+    async function regenerateInvoice(orderId) {
+      if (invoiceBusy[orderId]) return;
+      invoiceBusy[orderId] = true;
+      toast('納品書を作り直しています…', { type: 'info', duration: 2500 });
+      try {
+        const result = await Kawabata.apiCall('regenerateInvoice', { orderId: orderId }, { auth: 'staff' });
+        if (result && result.status === 'success') {
+          const o = rawOrders.find(x => x.orderId === orderId);
+          if (o) { o.invoiceStale = false; o.invoiceMissing = false; }
+          toast('納品書を作り直しました', { type: 'success', duration: 4000 });
+          renderOrders();
+          fetchPickingData();
+        } else {
+          toast(jpMsg(result && result.message, '納品書を作り直せませんでした。もう一度押してください'), { type: 'error', duration: 6000 });
+        }
+      } catch (err) {
+        toast('納品書を作り直せませんでした。電波を確認してもう一度押してください', { type: 'error', duration: 6000 });
+      }
+      delete invoiceBusy[orderId];
+      renderOrders();
+    }
 
     function toggleOrderStatus(orderId, setShipped, isUndo) {
       if (shipLocked()) {
         toast('一覧が古いままです。最新を取得してから押してください。', { type: 'error', duration: 4000 });
         return;
       }
-      const targetOrder = rawOrders.find(o => o.orderId === orderId);
-      if (!targetOrder) return;
+      let targetOrder = rawOrders.find(o => o.orderId === orderId);
+      if (!targetOrder) {
+        // 一覧から消えていても［元に戻す］は必ずサーバーへ送る(出荷済みのまま埋もれないように)
+        if (isUndo && !setShipped) targetOrder = { orderId: orderId, items: [], isShipped: true, customerName: '' };
+        else return;
+      }
       if (!!targetOrder.isShipped === !!setShipped) return; // すでにその状態
 
       if (setShipped && !isUndo) {
@@ -1166,7 +1275,10 @@
       let entry = null;
       if (setShipped) {
         // 待っている通知があれば置き換える
+        // 取り消しの帯は常に1枚: 前の注文の猶予はすぐ終えて通知を送る（前の［元に戻す］を誤って押せないように）
+        Object.keys(pendingNotices).forEach(id => { if (id !== orderId) flushNotice(id, false); });
         cancelNotice(orderId);
+        targetOrder.noticeStatus = 'pending'; targetOrder.noticeAt = Date.now();
         entry = { timer: null, sent: false, canceled: false, customerName: customerName };
         entry.timer = setTimeout(() => flushNotice(orderId, false), UNDO_MS);
         pendingNotices[orderId] = entry;
@@ -1176,8 +1288,8 @@
         });
       } else {
         cancelNotice(orderId);
-        setNoticeStatus(orderId, '');
-        if (isUndo) toast(`${customerName}様の注文を未出荷に戻しました（お客様には通知していません）`, { type: 'info', duration: 3500 });
+        setNoticeStatus(orderId, 'cancelled');
+        if (isUndo) toast(`${customerName ? customerName + '様の' : ''}注文を未出荷に戻しました（お客様には通知していません）`, { type: 'info', duration: 3500 });
       }
 
       pendingShipOps++;
@@ -1191,7 +1303,10 @@
           }
         } catch (err) {
           console.error("toggleOrderStatus error:", err);
-          if (entry) { entry.canceled = true; clearTimeout(entry.timer); if (pendingNotices[orderId] === entry) delete pendingNotices[orderId]; }
+          if (entry) {
+            entry.canceled = true; clearTimeout(entry.timer); if (pendingNotices[orderId] === entry) delete pendingNotices[orderId];
+            if (entry.toast && entry.toast.close) { try { entry.toast.close(); } catch (e2) {} entry.toast = null; } // 緑の「10秒後に送ります」を残さない
+          }
           // 表示を元に戻す
           const o = rawOrders.find(x => x.orderId === orderId);
           if (o) {
@@ -1207,7 +1322,7 @@
             updateStats();
             saveCache();
           }
-          toast('出荷状態を更新できませんでした（元に戻しました）: ' + ((err && err.message) || '通信エラー'), { type: 'error', duration: 7000 });
+          toast('出荷状態を更新できませんでした（元に戻しました）。' + jpMsg(err && err.message, '電波を確認してもう一度押してください'), { type: 'error', duration: 7000 });
         }
       };
       shipQueue[orderId] = (shipQueue[orderId] || Promise.resolve()).then(run).finally(() => {
@@ -1228,6 +1343,7 @@
       e.canceled = true;
       clearTimeout(e.timer);
       delete pendingNotices[orderId];
+      if (e.toast && e.toast.close) { try { e.toast.close(); } catch (err) {} e.toast = null; }
     }
 
     // 待っている通知を今すぐ送る（猶予の終了・画面を離れるとき）
@@ -1269,24 +1385,37 @@
       Object.keys(pendingNotices).forEach(id => flushNotice(id, viaBeacon));
     }
 
-    // 通知結果の表示（notifyStatus）
+    // 通知結果の表示（notifyStatus）。結果のお知らせは常に1枚（前のを閉じてから出す）
+    function resultToast(msg, opts) {
+      if (noticeErrToast && noticeErrToast.close) { try { noticeErrToast.close(); } catch (e) {} }
+      noticeErrToast = toast(msg, opts);
+    }
     function handleNoticeResult(orderId, customerName, result) {
       const st = (result && result.notifyStatus) || ((result && result.status === 'success') ? (result.notified ? 'sent' : 'skipped') : 'failed');
+      const who = customerName ? customerName + '様: ' : '';
       if (st === 'sent') {
         setNoticeStatus(orderId, 'sent');
-        toast('お客様に LINE でお知らせしました', { type: 'success', duration: 5000 });
+        resultToast('お客様に LINE でお知らせしました', { type: 'success', duration: 3500 });
       } else if (st === 'already_sent') {
         setNoticeStatus(orderId, 'sent');
+      } else if (st === 'handled') {
+        setNoticeStatus(orderId, 'handled');
       } else if (st === 'disabled') {
-        setNoticeStatus(orderId, 'disabled');
-        toast('通知は停止中です', { type: 'info', duration: 6000 });
-      } else if (st === 'no_uid' || st === 'failed') {
-        setNoticeStatus(orderId, st);
-        delete noticeFailed[orderId]; persistNoticeFailed();
-        // 消えない警告（✕で閉じられる）
-        toast((customerName ? customerName + '様: ' : '') + 'LINE でお知らせできませんでした。お電話でご連絡ください', { type: 'error', duration: 0 });
+        setNoticeStatus(orderId, 'disabled'); // 何も出さない
+      } else if (st === 'no_uid') {
+        setNoticeStatus(orderId, 'no_uid');
+        // 消えない赤帯にはしない。灰色の案内を1回だけ
+        resultToast(who + 'LINE未連携のお客様です。電話などで連絡してください', { type: 'info', duration: 9000 });
+      } else if (st === 'quota') {
+        setNoticeStatus(orderId, 'quota');
+        lineQuota = Object.assign({}, lineQuota || {}, { exceeded: true });
+        renderQuotaLine();
+        resultToast(who + '今月のLINE通知は上限です。お客様へは電話で', { type: 'error', duration: 9000 });
+      } else if (st === 'failed') {
+        setNoticeStatus(orderId, 'failed');
+        resultToast(who + 'LINE でお知らせできませんでした。上の帯から確認してください', { type: 'error', duration: 7000 });
       }
-      // skipped: 何も出さない（出荷状態が反映される前だった場合など。次の一覧取得で通知未達として出る）
+      // skipped: 何も出さない（次の一覧取得で、必要なら通知未達の帯に出る）
       renderOrders();
     }
 
@@ -1412,9 +1541,24 @@
     }
 
     // マスタ商品タップで確定
+    // この注文の店の掛率（getPickingList が注文ごとに返す rate。無ければ null＝不明）
+    function orderRate(orderId) {
+      const o = rawOrders.find(x => x.orderId === orderId);
+      if (!o) return null;
+      const cands = [o.discountRate, o.rate, o.priceRate, o.customerRate];
+      for (let i = 0; i < cands.length; i++) {
+        const r = Number(cands[i]);
+        if (cands[i] !== undefined && cands[i] !== null && cands[i] !== '' && isFinite(r) && r >= 0.3 && r <= 1.5) return r;
+      }
+      return null;
+    }
     function selectMasterFish(productId) {
       const p = allProductsMaster.find(item => String(item.id) === String(productId));
       if (!p) return;
+      // 初期単価は、その店の掛率を掛けた価格（定価のまま入れると高く記録される）
+      const listPrice = Number(p.price) || 0;
+      const rate = currentAddOrderId === 'NEW' ? 1 : orderRate(currentAddOrderId);
+      const applied = rate === null ? listPrice : Math.round(listPrice * rate);
 
       selectedProductState = {
         isManual: false,
@@ -1422,7 +1566,10 @@
         name: p.name,
         category: p.category || '魚',
         stock: p.stock || 0,
-        price: p.price || 0,
+        price: applied,
+        listPrice: listPrice,
+        rate: rate,
+        rateUnknown: currentAddOrderId !== 'NEW' && rate === null,
         isAsk: !!p.isAsk,
         qty: 1
       };
@@ -1452,6 +1599,11 @@
       addClientItemId = newItemId();
       addClientItemSig = '';
       document.getElementById('price-hint').textContent = '';
+      const rh = document.getElementById('rate-hint');
+      const sp = selectedProductState;
+      if (!sp.isManual && !sp.isAsk && sp.rateUnknown && sp.listPrice > 0) rh.textContent = '定価のまま入っています。この店の価格を確認してください';
+      else if (!sp.isManual && !sp.isAsk && sp.rate !== null && sp.rate !== 1 && sp.listPrice > 0) rh.textContent = 'この店の価格です（定価 ¥' + sp.listPrice.toLocaleString() + ' × ' + sp.rate + '）';
+      else rh.textContent = '';
       document.getElementById('fish-search-section').style.display = 'none';
       document.getElementById('add-fish-detail-area').style.display = 'block';
 
@@ -1672,12 +1824,22 @@
             // 在庫を減らしていない等の警告は消えない表示にする
             toast('⚠️ ' + result.warning, { type: 'error', duration: 0 });
           }
+          if (result.invoiceStale && !result.invoiceMissing) {
+            // 既存の注文に足した。追加した品目は今の納品書に載っていない。作り直しのボタンを出す(新しい電話注文は納品書がまだ無いので出さない)
+            const stOrder = result.orderId || (currentAddOrderId !== 'NEW' ? currentAddOrderId : '');
+            if (stOrder) {
+              toast('納品書は古いままです。作り直してください', {
+                type: 'info', duration: 0, actionLabel: '納品書を作り直す',
+                onAction: () => regenerateInvoice(stOrder)
+              });
+            }
+          }
           addClientItemId = '';
           addClientItemSig = '';
           fetchPickingData();
           submitOk = true;
         } else {
-          alert('追加できませんでした: ' + (result.message || '時間をおいてもう一度お試しください'));
+          alert('追加できませんでした: ' + jpMsg(result.message, '時間をおいてもう一度お試しください'));
         }
       } catch (err) {
         console.error("submitAddFishItem error:", err);

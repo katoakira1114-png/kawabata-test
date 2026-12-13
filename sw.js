@@ -1,10 +1,11 @@
 /**
  * =============================================================================
  * 川畑水産 洋上PWA サービスワーカー (sw.js)
- * @version 2.8.0
+ * @version 2.8.1
  * @lastModified 2026-12-13 12:00:00 JST
  * @modifiedBy Claude
- * @note v2.8.0: 事前取得から tailwind CDN を外し、index/request/stock も追加(1件ずつ・失敗しても他は入る)。
+ * @note v2.8.1: 事前取得(install)に必須ファイル(boat.html・common.js・manifest・LIFF SDK)が1つでも失敗したら install を失敗させ、古いSW・古いキャッシュを残す。古いキャッシュは activate で、新しいキャッシュが揃っているのを確かめてから消す。任意のもの(他の画面・アイコン)は失敗しても続行。
+ *       v2.8.0: 事前取得から tailwind CDN を外し、index/request/stock も追加(1件ずつ・失敗しても他は入る)。
  *       自サイトの JS/CSS はネットワーク優先(3秒で打ち切ってキャッシュ)、?v= 付きURLはクエリを無視せず保存。
  *       HTMLも3秒で打ち切ってキャッシュを返し、裏で取得を続けて保存。保存するのは同じサイトと LIFF SDK だけ。
  *       新しい SW が有効になったら clients に {type:'SW_UPDATED'} を送る(boat.html が「新しい版があります」を出す)。
@@ -12,38 +13,60 @@
  * =============================================================================
  */
 
-const CACHE_NAME = 'kawabata-boat-pwa-v2.8.0';
+const CACHE_NAME = 'kawabata-boat-pwa-v2.8.1';
 const NETWORK_TIMEOUT_MS = 3000;
-const PRECACHE_URLS = [
+// 必須: どれか1つでも取得できなければ install 失敗(古いSWと古いキャッシュが残る)
+const REQUIRED_URLS = [
   './boat.html',
+  './assets/common.js?v=2.8.1',
+  './manifest.json',
+  'https://static.line-scdn.net/liff/edge/2/sdk.js'
+];
+// 任意: 失敗しても続行
+const OPTIONAL_URLS = [
   './collect.html',
   './picking.html',
   './index.html',
   './request.html',
   './stock.html',
-  './assets/common.js?v=2.8.0',
-  './manifest.json',
-  './assets/icons/icon-192.png',
-  'https://static.line-scdn.net/liff/edge/2/sdk.js'
+  './assets/icons/icon-192.png'
 ];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(PRECACHE_URLS.map((url) =>
-        cache.add(new Request(url, { cache: 'reload' })).catch((err) => {
-          console.warn('[SW] precache skipped:', url, err);
-        })
-      ))
-    )
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    try {
+      // 必須が1件でも失敗したら例外 → install 失敗(skipWaiting もしない。古い版のまま動き続ける)
+      await Promise.all(REQUIRED_URLS.map(async (url) => {
+        const req = new Request(url, { cache: 'reload' });
+        const res = await fetch(req);
+        // 他サイト(LIFF SDK)は不透明な応答でも保存できる。それ以外は成功(2xx)だけ
+        if (!res || !(res.ok || res.type === 'opaque')) throw new Error('precache failed: ' + url);
+        await cache.put(req, res);
+      }));
+    } catch (err) {
+      console.warn('[SW] required precache failed:', err);
+      await caches.delete(CACHE_NAME); // 中途半端な新キャッシュは捨てる(古いキャッシュには触らない)
+      throw err;
+    }
+    await Promise.all(OPTIONAL_URLS.map((url) =>
+      cache.add(new Request(url, { cache: 'reload' })).catch((err) => {
+        console.warn('[SW] optional precache skipped:', url, err);
+      })
+    ));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))))
+    // 新しいキャッシュに必須ファイルが揃っているときだけ、古いキャッシュを消す
+    caches.open(CACHE_NAME)
+      .then((cache) => Promise.all(REQUIRED_URLS.map((u) => cache.match(u, { ignoreSearch: false }))))
+      .then((hits) => hits.every(Boolean))
+      .then((complete) => complete
+        ? caches.keys().then((names) => Promise.all(names.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n))))
+        : null)
       .then(() => self.clients.claim())
       .then(() => self.clients.matchAll({ type: 'window' }))
       .then((list) => list.forEach((c) => c.postMessage({ type: 'SW_UPDATED', version: CACHE_NAME })))

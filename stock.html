@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file stock.html
   @title 在庫・生体管理コンソール（社内専用）
-  @version 2.8.0
+  @version 2.8.1
   @lastModified 2026-12-13 15:00:00 JST
   @modifiedBy Claude
-  @note v2.8.0: 写真アップロード失敗時は保存を中止(モーダルを閉じない)、編集は変えた項目だけ送信(vol 0/空を100にしない・商品名変更対応)、単価±50%以上で確認と保存後の元に戻す、在庫0でもその場で並べ替えない、直接入力は未保存表示＋フォーカス外れで保存、売切は離して確認付き、ヘッダー崩れ修正とログアウト追加、カテゴリチップ折り返し、本番シートへのリンク削除、タップ44px・入力16px・文字12px以上、拡大禁止の解除。 旧 v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
+  @note v2.8.1: 初回の読み込み失敗は日本語＋［もう一度］ボタン、数を直した帯は1枚に更新(次の行のボタンを隠さない余白)、新規登録の単価・容量は step=1、ASKのタップ領域44px、混雑(BUSY)の文言、長い英数字の商品名は折り返し、読み込み中の数字は「–」。 旧 v2.8.0: 写真アップロード失敗時は保存を中止(モーダルを閉じない)、編集は変えた項目だけ送信(vol 0/空を100にしない・商品名変更対応)、単価±50%以上で確認と保存後の元に戻す、在庫0でもその場で並べ替えない、直接入力は未保存表示＋フォーカス外れで保存、売切は離して確認付き、ヘッダー崩れ修正とログアウト追加、カテゴリチップ折り返し、本番シートへのリンク削除、タップ44px・入力16px・文字12px以上、拡大禁止の解除。 旧 v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>川畑水産 在庫・生体管理コンソール（社内専用）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.0"></script>
+  <script src="assets/common.js?v=2.8.1"></script>
   <style>
     :root {
       --primary: #005bac;
@@ -163,7 +163,8 @@
     .badge-tier-a { background: #fef3c7; color: #b45309; }
     .badge-tier-b { background: #e0e7ff; color: #4338ca; }
     .badge-tier-c { background: #fce7f3; color: #be185d; }
-    .prod-name { font-size: 1rem; font-weight: bold; color: var(--text); line-height: 1.3; }
+    body.stock-toast-open { padding-bottom: 190px; } /* 数を直した帯が次の行のボタンを隠さないよう、下に余白を足す */
+    .prod-name { overflow-wrap: anywhere; font-size: 1rem; font-weight: bold; color: var(--text); line-height: 1.3; }
     .prod-meta { font-size: 0.85rem; color: var(--text-muted); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
     .prod-price { font-size: 0.95rem; font-weight: bold; color: var(--primary); }
 
@@ -382,15 +383,15 @@
     <div class="container">
       <div class="summary-card">
         <div>
-          <div class="sum-val" id="sum-total-species">0</div>
+          <div class="sum-val" id="sum-total-species">–</div>
           <div class="sum-label">登録生体・商品数</div>
         </div>
         <div>
-          <div class="sum-val" id="sum-total-stock">0</div>
+          <div class="sum-val" id="sum-total-stock">–</div>
           <div class="sum-label">総在庫個体数</div>
         </div>
         <div>
-          <div class="sum-val" id="sum-out-of-stock" style="color:var(--danger);">0</div>
+          <div class="sum-val" id="sum-out-of-stock" style="color:var(--danger);">–</div>
           <div class="sum-label">売り切れ品目</div>
         </div>
       </div>
@@ -457,15 +458,15 @@
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <label class="form-label">単価 (円)<span class="req">*</span></label>
-              <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px; cursor:pointer;">
+              <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px; cursor:pointer; min-height:44px; padding:0 4px;">
                 <input type="checkbox" id="add-is-ask" onchange="toggleAddAsk(this.checked)" style="width:22px;height:22px;"> ASK
               </label>
             </div>
-            <input type="number" class="form-input" id="add-price" placeholder="例: 1500" min="0" step="10" required>
+            <input type="number" class="form-input" id="add-price" placeholder="例: 1500" min="0" step="1" required>
           </div>
           <div class="form-group">
             <label class="form-label">容量 (vol)<span class="desc">1000vol=1箱</span></label>
-            <input type="number" class="form-input" id="add-vol" value="100" min="0" step="10">
+            <input type="number" class="form-input" id="add-vol" value="100" min="0" step="1">
           </div>
         </div>
 
@@ -540,7 +541,7 @@
         <div class="form-group">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <label class="form-label">単価 (円)</label>
-            <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px;">
+            <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px; min-height:44px; padding:0 4px; cursor:pointer;">
               <input type="checkbox" id="edit-is-ask" onchange="toggleEditAsk(this.checked)" style="width:22px;height:22px;"> ASK
             </label>
           </div>
@@ -610,9 +611,23 @@
       const msg = result && result.message;
       if (code === 'CONFIG_ERROR') return 'シートの設定を直してください: ' + (msg || '設定に問題があります');
       if (code === 'BAD_REQUEST') return msg || '入力内容を確認してください';
-      if (code === 'BUSY') return msg || 'ほかの操作と重なっています。少し待ってもう一度お試しください';
+      if (code === 'BUSY') return '混み合っています。少し待ってもう一度';
       if (msg && /[぀-ヿ一-鿿]/.test(msg)) return msg;
       return fallback || 'うまくいきませんでした。もう一度お試しください';
+    }
+    // 数を直したときの帯は常に1枚（続けて直したら更新）。出ている間は下に余白を足して、次の行のボタンを隠さない
+    let stockToastRef = null;
+    function stockToast(msg, opts) {
+      if (stockToastRef && stockToastRef.close) { const old = stockToastRef; stockToastRef = null; try { old.close(); } catch (e) {} }
+      const userClose = opts && opts.onClose;
+      const o = Object.assign({}, opts || {}, { onClose: () => {
+        if (stockToastRef === ref) { stockToastRef = null; document.body.classList.remove('stock-toast-open'); }
+        if (userClose) userClose();
+      } });
+      document.body.classList.add('stock-toast-open');
+      const ref = toast(msg, o);
+      stockToastRef = ref;
+      return ref;
     }
     function yen(n) { return '¥' + num(n).toLocaleString(); }
 
@@ -720,14 +735,34 @@
           document.getElementById('refresh-time-text').innerText = timeStr;
         } else {
           console.error("API Error:", data && data.message);
-          toast('在庫一覧を取得できませんでした' + ((data && data.message) ? ': ' + apiErrorText(data, '') : ''), { type: 'error', duration: 5000 });
+          showStockLoadError(apiErrorText(data, ''));
         }
       } catch (err) {
         console.error("fetchStockData error:", err);
-        toast("⚠️ 通信エラーが発生しました", { type: 'error' });
+        showStockLoadError('');
       } finally {
         btn.classList.remove('spinning');
       }
+    }
+
+    // 読み込み失敗: 一覧がまだ無いときは日本語の説明と［もう一度］ボタン、あるときはトーストだけ
+    function showStockLoadError(detail) {
+      const base = '読み込めませんでした。電波を確認して［もう一度］を押してください';
+      if (rawStockItems && rawStockItems.length > 0) {
+        toast('在庫一覧を最新にできませんでした。電波を確認してください', { type: 'error', duration: 5000 });
+        return;
+      }
+      const box = document.getElementById('product-list-container');
+      if (!box) return;
+      box.innerHTML = '<div class="empty-state"><div class="empty-icon">⚠️</div>' +
+        '<div style="font-weight:bold;">' + escapeHtml(base) + '</div>' +
+        (detail ? '<div style="font-size:0.85rem;color:#475569;margin:6px 0;">' + escapeHtml(detail) + '</div>' : '') +
+        '<button type="button" id="stock-retry-btn" style="margin-top:10px;padding:12px 24px;min-height:48px;border:none;border-radius:8px;background:#005bac;color:#fff;font-weight:bold;font-size:1rem;cursor:pointer;">もう一度</button></div>';
+      const b = document.getElementById('stock-retry-btn');
+      if (b) b.addEventListener('click', () => {
+        box.innerHTML = '<div class="empty-state"><div class="empty-icon">⏳</div><div>商品データを読み込んでいます...</div></div>';
+        fetchStockData(true);
+      });
     }
 
     // カテゴリチップ描画
@@ -1035,9 +1070,9 @@
           const now = (result.newStock !== undefined) ? num(result.newStock) : target;
           item.serverStock = now; // 以降の expectedStock（連続操作でもCONFLICTにしない）
           if (opts.isUndo) {
-            toast(`↩ ${item.name} の在庫を元に戻しました（${prev} → ${now}）`, { type: 'info', duration: 3000 });
+            stockToast(`↩ ${item.name} の在庫を元に戻しました（${prev} → ${now}）`, { type: 'info', duration: 3000 });
           } else {
-            toast(`${item.name} 在庫 ${prev} → ${now}`, {
+            stockToast(`${item.name} 在庫 ${prev} → ${now}`, {
               type: 'success', duration: 6000, actionLabel: '元に戻す',
               onAction: () => undoStock(item.category, item.id, prev)
             });
@@ -1487,17 +1522,22 @@
             newS = (result.newStock !== undefined) ? num(result.newStock) : stock;
             if (target) { target.stock = newS; target.serverStock = newS; }
           }
-          toast(`✅ ${name} の情報を更新しました` + (changed.stock !== undefined && prevS !== newS ? `（在庫 ${prevS} → ${newS}）` : ''), {
-            type: 'success', duration: 6000,
-            actionLabel: (changed.stock !== undefined && prevS !== newS) ? '在庫を元に戻す' : undefined,
-            onAction: (changed.stock !== undefined && prevS !== newS) ? (() => undoStock(cat, id, prevS)) : undefined
+          // 帯は1枚だけ（在庫と単価を両方直したときは1枚にまとめ、［元に戻す］で両方戻す）
+          const stockChanged = changed.stock !== undefined && prevS !== newS;
+          const priceChanged = changed.price !== undefined && !isAsk && !o.isAsk;
+          let bannerMsg = `✅ ${name} の情報を更新しました`;
+          const parts = [];
+          if (stockChanged) parts.push(`在庫 ${prevS} → ${newS}`);
+          if (priceChanged) parts.push(`単価 ${yen(oldPrice)} → ${yen(price)}`);
+          if (parts.length) bannerMsg += '（' + parts.join('、') + '）';
+          stockToast(bannerMsg, {
+            type: 'success', duration: priceChanged ? 10000 : 6000,
+            actionLabel: (stockChanged || priceChanged) ? '元に戻す' : undefined,
+            onAction: (stockChanged || priceChanged) ? (() => {
+              if (stockChanged) undoStock(cat, id, prevS);
+              if (priceChanged) undoPrice(cat, id, rowNum, oldPrice, name);
+            }) : undefined
           });
-          if (changed.price !== undefined && !isAsk && !o.isAsk) {
-            toast(`単価 ${yen(oldPrice)} → ${yen(price)}`, {
-              type: 'info', duration: 10000, actionLabel: '元に戻す',
-              onAction: () => undoPrice(cat, id, rowNum, oldPrice, name)
-            });
-          }
           fetchStockData(false);
         } else if (result && result.code === 'CONFLICT') {
           // 編集中に他端末で在庫が変わった: 最新の在庫を反映して再確認を促す

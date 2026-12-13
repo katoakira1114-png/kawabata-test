@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file index.html
   @title 商品注文フォーム（顧客向け公式LINE連携）
-  @version 2.8.0
+  @version 2.8.1
   @lastModified 2026-12-13 12:00:00 JST
   @modifiedBy Claude
-  @note v2.8.0: 価格はサーバーの appliedPrice を表示(画面で掛率を掛けない)・送料の表示(固定/着払い/別途)・確認画面の合計固定とエラー欄の位置・注文ID(clientOrderId)の保存と備考/受取不可日(YYYY-MM-DD)/expectedSubtotal 送信・エラーコード別の案内(在庫不足/価格変更/確認中/休業/認証切れ)・LINE控えは送信しない(サーバーから通知)・申請中表示・カート変更の通知帯・数量欄の直接入力(押したカードだけ更新)・友だち追加案内・保存済み一覧を先に表示・ID トークン期限の事前確認・文字サイズ/コントラスト/タップ領域の改善。 v2.7.0: 取引申請をKawabata.registerCustomer化(結果確認後に完了) / fetchProductsのAUTH_REQUIRED(未登録と誤認しない・キャッシュ保持) / 注文にclientOrderId付与・重複/IN_PROGRESS/認証切れ対応 / 合計表示を税抜→消費税→税込に統一 / console.logをKawabata.debugLogへ / 画像URLをhttpsのみ許可・onclick埋め込みをdata属性化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化をスキップ(テスト用LIFF未設定表示)。 v2.6.2: 取引先ごとの送料(customer.shippingFee)を合計に加算表示 / 申請(apply)送信にLINE IDトークンを付与 (サーバー側で必須化・UIDはトークンから確定)
+  @note v2.8.1: 送信中の注文を端末に保存し、開き直したらカートを書き換える前に同じ注文IDで再送(二重注文の防止) / カートのキーを カテゴリ|商品ID に(商品IDはNFKC) / expectedSubtotal を必ず・expectedShippingFee も送信・PRICE_CHANGED の送料に対応・送料0円(free)・単価0はASK扱い / 320pxで横にはみ出さない・長い英数字の折り返し・上部の固定部分を低く・読み込み失敗は日本語＋再読み込みボタン・在庫不足の調整画面はスクロール可でボタンは常に表示・認証切れの案内は1か所・BUSYの文言。 v2.8.0: 価格はサーバーの appliedPrice を表示(画面で掛率を掛けない)・送料の表示(固定/着払い/別途)・確認画面の合計固定とエラー欄の位置・注文ID(clientOrderId)の保存と備考/受取不可日(YYYY-MM-DD)/expectedSubtotal 送信・エラーコード別の案内(在庫不足/価格変更/確認中/休業/認証切れ)・LINE控えは送信しない(サーバーから通知)・申請中表示・カート変更の通知帯・数量欄の直接入力(押したカードだけ更新)・友だち追加案内・保存済み一覧を先に表示・ID トークン期限の事前確認・文字サイズ/コントラスト/タップ領域の改善。 v2.7.0: 取引申請をKawabata.registerCustomer化(結果確認後に完了) / fetchProductsのAUTH_REQUIRED(未登録と誤認しない・キャッシュ保持) / 注文にclientOrderId付与・重複/IN_PROGRESS/認証切れ対応 / 合計表示を税抜→消費税→税込に統一 / console.logをKawabata.debugLogへ / 画像URLをhttpsのみ許可・onclick埋め込みをdata属性化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化をスキップ(テスト用LIFF未設定表示)。 v2.6.2: 取引先ごとの送料(customer.shippingFee)を合計に加算表示 / 申請(apply)送信にLINE IDトークンを付与 (サーバー側で必須化・UIDはトークンから確定)
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>商品注文フォーム - 川畑水産（観賞魚）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.0"></script>
+  <script src="assets/common.js?v=2.8.1"></script>
   <style>
     :root {
       --primary-color: #005bac; --bg-color: #f4f6f9; --card-bg: #ffffff;
@@ -25,7 +25,10 @@
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, sans-serif; }
     body { background-color: var(--bg-color); color: var(--text-color); padding-bottom: 90px; }
     .sticky-header-container { position: sticky; top: 0; z-index: 100; background-color: var(--bg-color); box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
-    header { background-color: var(--card-bg); text-align: center; padding: 10px 15px; font-size: 1.05rem; font-weight: bold; border-bottom: 1px solid var(--border-color); }
+    .sticky-header-container:empty { display: none; }
+    .product-title, .product-meta, .order-item-row, .notice, .order-error, .modal-summary, .login-gate-notice, .loading-text { overflow-wrap: anywhere; }
+    header { background-color: var(--card-bg); text-align: center; padding: 6px 12px; font-size: 1.05rem; font-weight: bold; border-bottom: 1px solid var(--border-color); }
+    .req-link { font-size: 0.78rem; min-height: 44px; padding: 0 12px; background: #eef5fc; color: var(--primary-color); border-radius: 22px; text-decoration: none; font-weight: bold; border: 1px solid #bce1ff; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
     .user-badge { font-size: 0.8rem; color: #008000; margin-top: 3px; font-weight: bold; background: #eef9ee; padding: 2px 8px; border-radius: 10px; display: inline-block; }
     
     /* LINEログインゲート画面 */
@@ -117,15 +120,17 @@
     .register-body { padding: 15px; }
     .register-desc { font-size: 0.85rem; color: #555; margin-bottom: 15px; line-height: 1.5; }
     
-    .tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); }
-    .tab-btn { flex: 1 1 auto; min-height: 40px; padding: 6px 12px; text-align: center; background: none; border: none; font-size: 0.9rem; font-weight: bold; color: #555; cursor: pointer; white-space: nowrap; }
+    .tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 4px; padding: 2px 4px; background-color: var(--card-bg); border-bottom: 1px solid var(--border-color); }
+    .tab-btn { flex: 1 0 auto; min-height: 44px; padding: 6px 12px; text-align: center; background: none; border: none; font-size: 0.9rem; font-weight: bold; color: #555; cursor: pointer; white-space: nowrap; }
     .tab-btn.active { color: #fff; background-color: var(--primary-color); border-radius: 4px; }
-    .summary-card { background: var(--card-bg); margin: 8px 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid #bce1ff; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-    .summary-info { display: flex; justify-content: space-between; font-weight: bold; font-size: 0.85rem; margin-bottom: 5px; }
-    .progress-bar-bg { background-color: #e0e0e0; height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 5px; }
+    .summary-card { background: var(--card-bg); margin: 4px 8px; padding: 4px 10px 6px; border-radius: 8px; border: 1px solid #bce1ff; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    .summary-info { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-weight: bold; font-size: 0.8rem; line-height: 1.25; margin-bottom: 3px; }
+    .summary-info > span { min-width: 0; overflow-wrap: anywhere; }
+    #total-vol-text { font-size: 0.75rem; font-weight: normal; color: #444; text-align: right; flex: none; }
+    .progress-bar-bg { background-color: #e0e0e0; height: 6px; border-radius: 3px; overflow: hidden; }
     .progress-bar-fill { background-color: var(--primary-color); height: 100%; width: 0%; transition: width 0.3s ease; }
     .summary-sub { display: flex; justify-content: space-between; font-size: 0.75rem; color: #555; }
-    .product-list { padding: 6px 8px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .product-list { padding: 6px 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .notice { margin: 8px 12px 0; padding: 10px 12px; border-radius: 8px; font-size: 0.85rem; line-height: 1.5; display: flex; align-items: center; gap: 8px; }
     .notice > .notice-text { flex: 1; }
     .notice-btn { flex: none; min-height: 44px; padding: 0 14px; border: none; border-radius: 6px; font-weight: bold; font-size: 0.85rem; background: #fff; color: #333; border: 1px solid #aaa; }
@@ -136,10 +141,13 @@
     .total-fixed { background: #eef6ff; border: 1px solid #bcdcf7; border-radius: 6px; padding: 8px 10px; margin-top: 8px; font-weight: bold; font-size: 1rem; color: var(--primary-color); text-align: center; }
     .total-fixed, .order-error, .modal-actions, .modal-header { flex: none; }
     .modal-body { min-height: 0; }
-    .order-error { display: none; background: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 10px; margin-top: 8px; font-size: 0.85rem; color: #6b4e00; line-height: 1.45; max-height: 38vh; overflow-y: auto; }
+    .order-error { display: none; flex-direction: column; background: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 10px; margin-top: 8px; font-size: 0.85rem; color: #6b4e00; line-height: 1.45; max-height: 46vh; }
+    .order-error > * { flex: none; }
+    .order-error #order-error-items { flex: 0 1 auto; min-height: 0; max-height: 22vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
     .order-error.danger { background: #fde8e8; border-color: #e29a9a; color: #8a1c1c; }
     .order-error .oe-btns { display: flex; gap: 6px; margin-top: 8px; }
     .order-error .oe-btns button { flex: 1; min-height: 44px; padding: 8px; border: none; border-radius: 6px; color: #fff; font-weight: bold; font-size: 0.85rem; }
+    .load-retry { display: inline-block; margin-top: 12px; min-height: 48px; padding: 0 24px; border: none; border-radius: 8px; background: var(--primary-color); color: #fff; font-size: 1rem; font-weight: bold; }
     .loading-text { grid-column: 1 / -1; text-align: center; padding: 40px 0; color: #555; font-size: 0.95rem; line-height: 1.5; }
     .product-card { background: var(--card-bg); border-radius: 8px; padding: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; flex-direction: column; justify-content: space-between; gap: 6px; position: relative; }
     .product-card.disabled { opacity: 0.6; }
@@ -151,10 +159,10 @@
     .product-price-box { display: flex; align-items: baseline; gap: 6px; }
     .product-price { font-size: 1rem; font-weight: bold; color: var(--primary-color); }
     .price-ask { font-size: 1rem; font-weight: bold; color: var(--danger-color); }
-    .qty-control { display: flex; align-items: center; border: 1px solid var(--border-color); border-radius: 4px; width: fit-content; overflow: hidden; }
-    .qty-btn { width: 44px; height: 44px; background: #f0f0f0; border: none; font-size: 1.3rem; font-weight: bold; cursor: pointer; }
+    .qty-control { display: flex; align-items: center; border: 1px solid var(--border-color); border-radius: 4px; width: 100%; overflow: hidden; }
+    .qty-btn { flex: none; width: 44px; height: 44px; background: #f0f0f0; border: none; font-size: 1.3rem; font-weight: bold; cursor: pointer; }
     .qty-btn:disabled { color: #ccc; cursor: not-allowed; }
-    .qty-input { width: 56px; height: 44px; text-align: center; border: none; font-weight: bold; font-size: 16px; -moz-appearance: textfield; }
+    .qty-input { flex: 1 1 auto; min-width: 0; width: 40px; height: 44px; text-align: center; border: none; font-weight: bold; font-size: 16px; -moz-appearance: textfield; }
     .footer-bar { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card-bg); padding: 10px 12px; border-top: 1px solid var(--border-color); box-shadow: 0 -2px 6px rgba(0,0,0,0.05); z-index: 100; }
     .confirm-btn { width: 100%; background-color: var(--primary-color); color: #fff; border: none; padding: 14px; border-radius: 6px; font-size: 1rem; font-weight: bold; cursor: pointer; }
     .confirm-btn:disabled { background-color: #ccc; cursor: not-allowed; }
@@ -168,7 +176,7 @@
     .form-input { width: 100%; padding: 10px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 16px; }
     textarea.form-input { resize: vertical; min-height: 64px; font-family: inherit; }
     .order-item-row { display: flex; justify-content: space-between; gap: 16px; font-size: 0.85rem; padding: 5px 0; border-bottom: 1px dashed #eee; }
-    .order-item-row > span:first-child { flex: 1; min-width: 0; word-break: break-all; }
+    .order-item-row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .order-item-row > span:last-child { white-space: nowrap; font-weight: bold; }
     
     /* レコメンドセクション */
@@ -200,7 +208,7 @@
     .img-modal-wrapper { position: relative; max-width: 95%; max-height: 90vh; display: flex; flex-direction: column; align-items: center; }
     .img-modal-viewer { position: relative; display: flex; align-items: center; justify-content: center; max-width: 100%; }
     .img-modal-content { max-width: 100%; max-height: 70vh; border-radius: 8px; object-fit: contain; box-shadow: 0 4px 16px rgba(0,0,0,0.5); user-select: none; }
-    .img-modal-close { position: absolute; top: -38px; right: 0; background: rgba(255,255,255,0.25); border: none; color: #fff; font-size: 1.4rem; width: 34px; height: 34px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 20; }
+    .img-modal-close { position: absolute; top: -48px; right: 0; background: rgba(255,255,255,0.25); border: none; color: #fff; font-size: 1.4rem; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 20; }
     .img-modal-close:hover { background: rgba(255,255,255,0.4); }
     .img-nav-btn { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(0,0,0,0.55); color: #fff; border: 1px solid rgba(255,255,255,0.3); width: 38px; height: 38px; border-radius: 50%; font-size: 1rem; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; z-index: 10; }
     .img-nav-btn:hover { background: rgba(0,0,0,0.85); transform: translateY(-50%) scale(1.05); }
@@ -228,13 +236,11 @@
     <div style="font-size: 0.75rem; color: #555; margin-top: 4px; text-align:center;" id="loading-sub-text">画面を閉じずにお待ちください</div>
   </div>
 
-  <div class="sticky-header-container">
+  <div>
     <header>
       <div style="display: flex; align-items: center; justify-content: space-between; max-width: 650px; margin: 0 auto;">
         <div style="font-size: 1.05rem; font-weight: bold;">商品注文フォーム</div>
-        <a href="request.html" style="font-size: 0.78rem; padding: 5px 12px; background: #eef5fc; color: var(--primary-color); border-radius: 20px; text-decoration: none; font-weight: bold; border: 1px solid #bce1ff; display: inline-flex; align-items: center; gap: 4px;">
-          🎣 生体リクエスト
-        </a>
+        <a href="request.html" class="req-link">🎣 生体リクエスト</a>
       </div>
       <div style="margin-top: 3px; display: flex; align-items: center; justify-content: center; gap: 6px;">
         <span class="user-badge" id="user-badge" style="display:none;"></span>
@@ -329,7 +335,7 @@
         <div class="register-body" id="reg-pending-body" style="display:none; text-align:center; padding:25px 15px;">
           <div style="font-size:2.5rem; margin-bottom:10px;">⏳</div>
           <div style="font-weight:bold; font-size:1.05rem; color:#333; margin-bottom:8px;" id="reg-pending-text">申請を受け付けています</div>
-          <div style="font-size:0.85rem; color:#555; line-height:1.5; margin-bottom:15px;">承認されたら LINE でお知らせします。<br>このまましばらくお待ちください。</div>
+          <div style="font-size:0.85rem; color:#555; line-height:1.5; margin-bottom:15px;">承認まで1〜2営業日ほどかかります。承認されたら LINE でお知らせします。<br>この画面は閉じて大丈夫です。</div>
           <div style="font-size:0.78rem; margin-top:4px;"><a href="#" id="reg-redo-link" style="color:#555; text-decoration:underline;" onclick="showRegistrationFormAgain(); return false;">内容を直して申請し直す</a></div>
         </div>
 
@@ -337,25 +343,29 @@
           <div style="font-size:2.5rem; margin-bottom:10px;">⏳</div>
           <div style="font-weight:bold; font-size:1.05rem; color:#333; margin-bottom:8px;">申請を受け付けました</div>
           <div style="font-size:0.85rem; color: #555; line-height:1.5; margin-bottom:15px;">
-            川畑水産で内容を確認します。承認されたら LINE でお知らせします。<br>
-            このまましばらくお待ちください。
+            川畑水産で内容を確認します。承認まで1〜2営業日ほどかかります。承認されたら LINE でお知らせします。<br>
+            この画面は閉じて大丈夫です。
           </div>
         </div>
       </div>
     </div>
 
+  </div>
+
+  <div class="sticky-header-container">
     <div id="main-ui" style="display: none;">
       <div class="tabs" id="category-tabs"></div>
       <div class="summary-card">
-        <div class="summary-info"><span id="total-price-text">合計金額: 0 円</span><span id="total-vol-text">合計容量: 0 vol</span></div>
+        <div class="summary-info"><span id="total-price-text">合計金額: 0 円</span><span id="total-vol-text">0 vol</span></div>
         <div class="progress-bar-bg"><div class="progress-bar-fill" id="progress-bar"></div></div>
-        <div class="summary-sub"><span id="box-rate-text">1箱目の使用率: 0%</span><span id="box-empty-text">箱の空き: 残り 1000 vol</span></div>
       </div>
     </div>
   </div>
 
   <div id="notice-area" style="display:none;">
     <div id="notice-closed" class="notice danger" role="alert" style="display:none;"></div>
+    <div id="notice-pending" class="notice warn" role="status" style="display:none;"><span class="notice-text" id="notice-pending-text"></span><button type="button" class="notice-btn" id="notice-pending-btn" onclick="resolvePendingOrder(true)">もう一度確認</button></div>
+    <div id="notice-auth" class="notice danger" role="alert" style="display:none;"><span class="notice-text" id="notice-auth-text"></span><button type="button" class="notice-btn" id="notice-auth-btn" style="display:none;" onclick="authRelogin()">LINEで再ログイン</button><button type="button" class="notice-x" aria-label="閉じる" onclick="showNotice('notice-auth', false)">✕</button></div>
     <div id="notice-stale" class="notice warn" role="status" style="display:none;"><span class="notice-text" id="notice-stale-text"></span><button type="button" class="notice-btn" onclick="retryCatalog()">もう一度取得</button></div>
     <div id="notice-cart" class="notice warn" role="status" style="display:none;"><div class="notice-text" id="notice-cart-text"></div><button type="button" class="notice-x" aria-label="閉じる" onclick="dismissCartNotice()">✕</button></div>
     <div id="notice-friend" class="notice info" role="status" style="display:none;"><span class="notice-text">注文確認・発送のお知らせを LINE で受け取るには、公式アカウントを友だち追加してください。</span><a class="notice-btn" style="display:inline-flex;align-items:center;text-decoration:none;" href="https://line.me/R/ti/p/@721pyqfn">友だち追加</a><button type="button" class="notice-x" aria-label="閉じる" onclick="dismissFriendNotice()">✕</button></div>
@@ -463,6 +473,8 @@
     const ACTIVE_TAB_KEY = 'kawabata_active_tab';
     const CART_NAMES_KEY = 'kawabata_cart_names_v1';       // カートの品名(売り切れで外れたとき名前を出すため)
     const ORDER_NOTES_KEY = 'kawabata_order_notes_v1';
+    const PENDING_ORDER_KEY = 'kawabata_pending_order_v1'; // 送信中の注文(応答を受けるまで残す。開き直したら同じIDで再送)
+    const PENDING_MAX_AGE = 24 * 60 * 60 * 1000;
     const ORDER_ID_KEY = 'kawabata_client_order_id_v1';    // 二重注文防止ID(カートと一緒に保存。成功時だけ消す)
 
     let allProducts = [], categories = [], currentCategory = '', cart = {};
@@ -475,6 +487,12 @@
     let catalogCachedAt = 0;         // 表示中の一覧の取得時刻(古い内容の表示用)
     let cartNames = {};
     let cartNoticeLines = [];
+    let pendingBlock = false;        // 前回の注文の確認が終わるまで、カートを書き換えない
+
+    // 商品IDは全角・空白をそろえる。カートのキーは カテゴリ|ID(同じIDが別カテゴリにあっても別物)
+    function normId(v) { try { return String(v === undefined || v === null ? '' : v).normalize('NFKC').trim(); } catch (e) { return String(v).trim(); } }
+    function keyOf(category, id) { return String(category) + '|' + normId(id); }
+    const NO_IMG = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="#eef2f6"/><text x="150" y="92" font-size="48" text-anchor="middle">🐟</text></svg>');
 
     // ==========================================
     // ストレージ・キャッシュヘルパー (SWR)
@@ -504,7 +522,7 @@
     function saveCartToStorage() {
       try {
         setStorageItem(CART_CACHE_KEY, JSON.stringify(cart));
-        allProducts.forEach(p => { if (cart[p.id] > 0) cartNames[p.id] = p.name; });
+        allProducts.forEach(p => { if (cart[p.key] > 0) cartNames[p.key] = p.name; });
         const names = {};
         Object.keys(cart).forEach(id => { if (cart[id] > 0 && cartNames[id]) names[id] = cartNames[id]; });
         setStorageItem(CART_NAMES_KEY, JSON.stringify(names));
@@ -685,6 +703,9 @@
       const container = document.getElementById('product-container');
       const syncIndicator = document.getElementById('sync-indicator');
 
+      // 0. 送信中の注文が残っていれば、確認が済むまでカートを書き換えない
+      pendingBlock = !!loadPending();
+
       // 1. 保存されたカートおよび受取不可日の即時復元（画面間移動時のカート保持）
       restoreCartFromStorage();
 
@@ -729,6 +750,9 @@
 
       checkFriendship();
 
+      // 5b. 前回送った注文の応答が届いていなければ、カートを触る前に同じ注文IDで再送して確認する
+      if (pendingBlock) await resolvePendingOrder(false);
+
       // 6. 最新データ照会（GASへUIDを送信して顧客マスタ＆商品を取得）
       try {
         await fetchProducts(uid, hasRenderedFromCache);
@@ -737,9 +761,7 @@
         if (hasRenderedFromCache) {
           showStaleNotice();
         } else {
-          setAppState('main');
-          container.style.display = 'block';
-          container.innerHTML = `<div class="loading-text" style="color:red; font-weight:bold;">通信エラーが発生しました。<br>${escapeHtml(mainErr.message)}</div>`;
+          showLoadFailure(mainErr);
         }
       } finally {
         if (syncIndicator) syncIndicator.style.display = 'none';
@@ -869,9 +891,10 @@
         }
         if (loginBtn) loginBtn.style.display = "none";
         
+        // 店舗名にLINEのあだ名は入れない(薄い例だけ見せる)
         const regNameInput = document.getElementById('reg-name');
         if (regNameInput && !regNameInput.value && displayName) {
-          regNameInput.value = displayName;
+          regNameInput.placeholder = '例: ○○アクアリウム（LINE名: ' + displayName + '）';
         }
         if (badge && !isRegistered) {
           badge.innerText = `👤 LINE: ${displayName || '取得済'}`;
@@ -882,10 +905,15 @@
 
     // サーバーが決めた税抜単価(appliedPrice)を使う。無い古いデータだけ従来どおり自分で計算
     function resolvePrice(p, discountRate) {
+      // 単価0は金額未定(ASKと同じ扱い)
       if (p.isAsk) return { price: 0, isAsk: true };
       if (p.appliedPrice === null) return { price: 0, isAsk: true };
-      if (p.appliedPrice !== undefined && isFinite(Number(p.appliedPrice))) return { price: Number(p.appliedPrice), isAsk: false };
-      return { price: Math.round(Number(p.price) * discountRate), isAsk: false };
+      if (p.appliedPrice !== undefined && isFinite(Number(p.appliedPrice))) {
+        const v = Number(p.appliedPrice);
+        return v > 0 ? { price: v, isAsk: false } : { price: 0, isAsk: true };
+      }
+      const v = Math.round(Number(p.price) * discountRate);
+      return v > 0 && isFinite(v) ? { price: v, isAsk: false } : { price: 0, isAsk: true };
     }
 
     function applyCatalogData(data, isFromCache = false) {
@@ -944,20 +972,36 @@
 
       const discountRate = (customerMaster && Number(customerMaster.discountRate)) ? Number(customerMaster.discountRate) : 1.0;
       const prevById = {};
-      allProducts.forEach(p => { prevById[p.id] = p; });
+      allProducts.forEach(p => { prevById[p.key] = p; });
       // 【売り切れ商品非表示】在庫が0以下の商品は顧客側画面から完全に除外
       allProducts = (data.products || [])
         .filter(p => Number(p.stock) > 0)
         .map(p => {
           const r = resolvePrice(p, discountRate);
-          return { ...p, listPrice: p.price, price: r.price, isAsk: r.isAsk, vol: Number(p.vol) || 0, stock: Number(p.stock) || 0 };
+          return { ...p, key: keyOf(p.category, p.id), nid: normId(p.id), listPrice: p.price, price: r.price, isAsk: r.isAsk, vol: Number(p.vol) || 0, stock: Number(p.stock) || 0 };
         });
 
       // カートの確認: 売り切れで消えた品は外し、在庫が減った品は数を合わせる。黙って変えず、帯でお知らせする
       const byId = {};
-      allProducts.forEach(p => { byId[p.id] = p; });
+      allProducts.forEach(p => { byId[p.key] = p; });
       const notes = [];
-      Object.keys(cart).forEach(id => {
+      // 旧版のカート(キーが商品IDだけ)は、同じIDの商品が1つだけなら引き継ぐ。引き継げなかった分は1行でお知らせする
+      let droppedOld = 0;
+      Object.keys(cart).forEach(k => {
+        if (k.indexOf('|') >= 0) return;
+        const q = Number(cart[k]) || 0;
+        const hits = allProducts.filter(p => p.nid === normId(k));
+        delete cart[k];
+        if (q > 0 && hits.length === 1) {
+          cart[hits[0].key] = Math.max(Number(cart[hits[0].key]) || 0, q);
+          if (cartNames[k] && !cartNames[hits[0].key]) cartNames[hits[0].key] = cartNames[k];
+        } else if (q > 0) {
+          droppedOld++;
+        }
+      });
+      if (droppedOld > 0) notes.push(`前に入れていた${droppedOld}品は、引き継げなかったため外しました。お手数ですが選び直してください`);
+      // 前回の注文の確認が終わるまでは、カートを書き換えない(同じ注文として再送するため)
+      if (!pendingBlock) Object.keys(cart).forEach(id => {
         const q = Number(cart[id]) || 0;
         if (q <= 0) return;
         const p = byId[id];
@@ -970,7 +1014,7 @@
           notes.push(`${nm}は残り${p.stock}点に変更しました`);
         }
       });
-      allProducts.forEach(p => { if (cart[p.id] === undefined) cart[p.id] = 0; });
+      allProducts.forEach(p => { if (cart[p.key] === undefined) cart[p.key] = 0; });
       if (notes.length > 0) {
         notes.forEach(n => { if (!cartNoticeLines.includes(n)) cartNoticeLines.push(n); });
         renderCartNotice();
@@ -1027,7 +1071,7 @@
         Kawabata.debugLog(`[GAS API] カタログ取得 (認証: LINE IDトークン検証, bgSync: ${isBackgroundSync})`);
         updateDebugLog('gas', `照会中... (認証: LINE IDトークン)`);
 
-        const data = await Kawabata.fetchProducts();
+        const data = await Kawabata.fetchProducts({ silentAuth: true }); // 認証切れの案内はこの画面で1か所だけ出す
 
         Kawabata.debugLog("[GAS API] 受信レスポンス status:", data && data.status, data && data.code);
         if (!data || data.status === 'error') {
@@ -1036,16 +1080,15 @@
             // 認証切れ: 「未登録」扱いにせず、キャッシュ表示(カタログ)はそのまま残す。
             // 再ログイン誘導のトーストは common.js が自動表示する。
             updateDebugLog('gas', '⚠️ 認証切れ (再ログイン待ち)');
-            if (!isBackgroundSync) {
-              container.style.display = 'block';
-              container.innerHTML = '<div class="loading-text" style="color:#b91c1c; font-weight:bold;">LINEの認証が切れました。<br>画面の案内に従って再ログインしてください。</div>';
-            } else {
-              showStaleNotice();
-            }
+            // 案内は1か所だけ(上部の赤い帯)。一覧の場所には再読み込みの案内を置く
+            showAuthExpired();
+            if (!isBackgroundSync) showLoadFailure({ kind: 'auth' });
+            else showStaleNotice();
             return;
           }
-          if (code === 'CONFIG_ERROR') throw new Error('ただいまご利用いただけません。川畑水産へお問い合わせください。');
-          throw new Error((data && data.message) || '商品データの取得に失敗しました');
+          const le = new Error('load failed');
+          le.kind = code === 'CONFIG_ERROR' ? 'config' : code === 'BUSY' ? 'busy' : 'generic';
+          throw le;
         }
 
         // キャッシュを最新データで更新
@@ -1056,12 +1099,48 @@
         updateDebugLog('gas', `応答受信: 登録状態=${isRegistered ? '✅ 承認済み(' + (customerMaster ? customerMaster.name : '') + ' 様)' : '⚠️ 未登録/認証未通過'}`);
 
       } catch (err) {
-        if (!isBackgroundSync) {
-          container.style.display = 'block';
-          container.innerHTML = `<div class="loading-text" style="color:red; font-weight:bold;">${escapeHtml(err.message)}</div>`;
-        }
+        if (!isBackgroundSync) showLoadFailure(err);
         throw err;
       }
+    }
+
+    // 読み込み失敗: 英語の例外文は出さず、日本語の案内と［もう一度］を置く
+    function showLoadFailure(err) {
+      const container = document.getElementById('product-container');
+      const kind = (err && err.kind) || 'generic';
+      const msg = kind === 'config' ? 'ただいまご利用いただけません。川畑水産へお問い合わせください。'
+        : kind === 'busy' ? '混み合っています。少し待ってもう一度お試しください。'
+        : kind === 'auth' ? 'LINEの認証が切れました。上の案内に従ってください。'
+        : '読み込めませんでした。電波を確認して［もう一度］を押してください。';
+      setAppState('main');
+      const fb = document.getElementById('footer-bar'); if (fb) fb.style.display = 'none'; const mu = document.getElementById('main-ui'); if (mu) mu.style.display = 'none';
+      container.style.display = 'block';
+      container.innerHTML = `<div class="loading-text" style="color:#b91c1c; font-weight:bold;">${escapeHtml(msg)}<br><button type="button" class="load-retry" onclick="reloadCatalogFirst()">もう一度</button></div>`;
+    }
+    async function reloadCatalogFirst() {
+      const container = document.getElementById('product-container');
+      container.innerHTML = '<div class="loading-text">商品データを読み込んでいます...</div>';
+      try { await fetchProducts(extractUserId(), false); } catch (e) { /* 失敗表示は fetchProducts が出す */ }
+    }
+
+    // ---- 認証切れの案内(1か所だけ。確認画面を開いていればその中、閉じていれば上部の帯) ----
+    function showAuthExpired() {
+      const inClient = isInLineClient();
+      const text = inClient ? 'LINEの認証が切れました。LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）' : 'LINEの認証が切れました。［LINEで再ログイン］を押してください（カートは保存されています）';
+      const om = document.getElementById('order-modal');
+      if (om && om.classList.contains('active')) {
+        showNotice('notice-auth', false);
+        showOrderError({ title: 'LINEの認証が切れました', desc: inClient ? 'LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）' : '［LINEで再ログイン］を押してください（カートは保存されています）', danger: true,
+          buttons: inClient ? [] : [{ label: 'LINEで再ログイン', color: '#15803d', onClick: () => authRelogin() }] });
+        return;
+      }
+      showNotice('notice-auth', true, text);
+      const b = document.getElementById('notice-auth-btn');
+      if (b) b.style.display = inClient ? 'none' : 'inline-block';
+      const area = document.getElementById('notice-area'); if (area) area.style.display = 'block';
+    }
+    function authRelogin() {
+      try { if (typeof liff !== 'undefined' && liff.login) liff.login({ redirectUri: window.location.href }); } catch (e) {}
     }
 
     function showRegistrationFormAgain() {
@@ -1194,13 +1273,13 @@
       });
 
       filtered.forEach(p => {
-        const qty = cart[p.id] || 0;
+        const qty = cart[p.key] || 0;
         const isSoldOut = p.stock <= 0;
         const isDisabled = !isRegistered || isSoldOut;
         const card = document.createElement('div');
         card.className = `product-card ${isDisabled ? 'disabled' : ''}`;
-        card.dataset.pid = String(p.id);
-        const dummyImg = 'https://via.placeholder.com/300x160?text=No+Image';
+        card.dataset.pid = p.key;
+        const dummyImg = NO_IMG;
         const rawImgString = String(p.img || '').trim();
         const rawImgList = rawImgString ? rawImgString.split(/[,\n]/).map(s => s.trim()).filter(Boolean) : [];
         const formattedImgList = rawImgList.map(formatImgUrl).filter(Boolean);
@@ -1208,7 +1287,7 @@
         const safeImgSrc = escapeHtml(mainImgSrc);
         const safeName = escapeHtml(p.name);
         const safeSize = escapeHtml(p.size || '規格なし');
-        const safeId = escapeHtml(p.id);
+        const safeId = escapeHtml(p.key);
 
         let priceDisplay = !isRegistered ? '<span class="price-ask">非公開 (要登録)</span>' : p.isAsk ? '<span class="price-ask">ASK（後日ご連絡）</span>' : `<span class="product-price">¥${p.price.toLocaleString()}</span>`;
 
@@ -1218,7 +1297,7 @@
         card.innerHTML = `
           ${isSoldOut ? '<div class="soldout-tag">売り切れ</div>' : ''}
           <div class="img-container-wrapper">
-            <img src="${safeImgSrc}" class="product-img" alt="${safeName}" loading="lazy" onerror="this.onerror=null; this.src='${dummyImg}';">
+            <img src="${safeImgSrc}" class="product-img" alt="${safeName}" loading="lazy" onerror="this.onerror=null; this.src=NO_IMG;">
             ${formattedImgList.length > 1 ? `<span class="img-count-badge">📷 ${formattedImgList.length}枚</span>` : ''}
           </div>
           <div class="product-title">${safeName} ${p.isNew ? '<span style="color:red; font-size:0.75rem;">[NEW]</span>' : ''} ${repeatBadge}</div>
@@ -1348,7 +1427,7 @@
 
     // 押したカードだけ書き換える(一覧全体は作り直さない)
     function updateCardQty(id) {
-      const product = allProducts.find(p => String(p.id) === String(id));
+      const product = allProducts.find(p => p.key === String(id));
       if (!product) return;
       const cards = document.querySelectorAll('#product-container .product-card');
       for (const card of cards) {
@@ -1363,13 +1442,27 @@
       }
     }
 
+    let clampToast = null;
+    let lockToast = null;
+    // 前回の注文の確認中・送信中は、カートを書き換えさせない(確認が成功すると足した分ごとカートが空になるため)
+    function cartLocked() {
+      if (!(pendingBlock || isSubmitting)) return false;
+      if (lockToast) { try { lockToast.close(); } catch (e) {} }
+      lockToast = Kawabata.showToast('前回の注文を確認しています。少しお待ちください', { type: 'info' });
+      return true;
+    }
     function applyQty(id, newQty, notifyClamp) {
-      const product = allProducts.find(p => String(p.id) === String(id));
+      if (cartLocked()) return;
+      const product = allProducts.find(p => p.key === String(id));
       if (!product) return;
       if (newQty < 0) newQty = 0;
       if (newQty > product.stock) {
         newQty = product.stock;
-        if (notifyClamp) Kawabata.showToast(`在庫は${product.stock}点までです。${product.stock}点にしました`, { type: 'info' });
+        if (notifyClamp) {
+          // 同じお知らせは出し直しで1枚にする
+          if (clampToast) { try { clampToast.close(); } catch(e) {} }
+          clampToast = Kawabata.showToast(`在庫は${product.stock}点までです。${product.stock}点にしました`, { type: 'info' });
+        }
       }
       cart[id] = newQty;
       saveCartToStorage();
@@ -1379,7 +1472,7 @@
 
     function changeQty(id, delta) {
       if (!isRegistered) return;
-      const product = allProducts.find(p => String(p.id) === String(id));
+      const product = allProducts.find(p => p.key === String(id));
       if (!product) return;
       applyQty(id, (cart[id] || 0) + delta, true);
     }
@@ -1387,27 +1480,28 @@
     // 数量欄に直接入力(全角数字も受ける。在庫を超えたら在庫で丸めて知らせる)
     function setQtyFromInput(id, raw) {
       if (!isRegistered) return;
-      const half = String(raw).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, '');
+      // 小数点以下は捨てる(1.5 は 1)
+      const half = String(raw).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[．。]/g, '.').split('.')[0].replace(/[^0-9]/g, '');
       const n = half === '' ? 0 : Math.min(999, parseInt(half, 10));
       applyQty(id, n, true);
     }
 
-    // 送料: fixed(顧客マスタの金額) / cod(着払い) / unset(別途ご連絡)
+    // 送料: fixed(顧客マスタの金額) / cod(着払い) / free(送料0円) / unset(別途ご連絡)
     function getShipping() {
       const c = (isRegistered && customerMaster) ? customerMaster : null;
       let mode = c && c.shippingMode;
       const f = c ? Number(c.shippingFee) : 0;
-      if (mode !== 'fixed' && mode !== 'cod' && mode !== 'unset') mode = (isFinite(f) && f > 0) ? 'fixed' : 'unset';
+      if (mode !== 'fixed' && mode !== 'cod' && mode !== 'unset' && mode !== 'free') mode = (isFinite(f) && f > 0) ? 'fixed' : 'unset';
       return { mode: mode, fee: (mode === 'fixed' && isFinite(f) && f > 0) ? f : 0 };
     }
     function shippingText(sh) {
-      return sh.mode === 'fixed' ? '¥' + sh.fee.toLocaleString() : sh.mode === 'cod' ? '着払い' : '別途ご連絡';
+      return sh.mode === 'fixed' ? '¥' + sh.fee.toLocaleString() : sh.mode === 'cod' ? '着払い' : sh.mode === 'free' ? '送料0円' : '別途ご連絡';
     }
 
     function updateSummary() {
       let totalAmount = 0, totalVol = 0, totalCount = 0, hasAsk = false;
       allProducts.forEach(p => {
-        const qty = cart[p.id] || 0;
+        const qty = cart[p.key] || 0;
         if (qty > 0) {
           if (p.isAsk) hasAsk = true; else totalAmount += p.price * qty;
           totalVol += p.vol * qty;
@@ -1418,21 +1512,22 @@
       // 送料は顧客ごとの設定。商品が1点以上のときのみ表示
       const sh = getShipping();
       const shipApplied = totalCount > 0 ? sh.fee : 0;
-      const shipLabel = totalCount > 0 ? (sh.mode === 'fixed' ? ' (送料込)' : sh.mode === 'cod' ? ' (送料: 着払い)' : ' (送料: 別途)') : '';
+      const shipLabel = totalCount > 0 ? (sh.mode === 'fixed' ? ' (送料込)' : sh.mode === 'cod' ? ' (送料: 着払い)' : sh.mode === 'free' ? ' (送料0円)' : ' (送料: 別途)') : '';
       // 画面下の概算は税抜(小計+送料)。消費税は注文確認画面で表示する
-      document.getElementById('total-price-text').innerText = `合計金額(税抜): ${isRegistered ? (totalAmount + shipApplied).toLocaleString() + ' 円' + (hasAsk ? ' + ASK' : '') + shipLabel : '---- 円'}`;
-      document.getElementById('total-vol-text').innerText = `合計容量: ${totalVol.toLocaleString()} vol`;
+      document.getElementById('total-price-text').innerText = `税抜合計 ${isRegistered ? (totalAmount + shipApplied).toLocaleString() + '円' + (hasAsk ? ' + ASK' : '') + shipLabel : '----円'}`;
       const volInCurrentBox = totalVol % 1000;
       const boxUsageRate = totalVol === 0 ? 0 : Math.round((volInCurrentBox === 0 ? 1000 : volInCurrentBox) / 1000 * 100);
       const remainingVol = volInCurrentBox === 0 && totalVol > 0 ? 0 : 1000 - volInCurrentBox;
 
       document.getElementById('progress-bar').style.width = `${boxUsageRate}%`;
-      document.getElementById('box-rate-text').innerText = `${Math.floor(totalVol / 1000) + 1}箱目の使用率: ${boxUsageRate}%`;
-      document.getElementById('box-empty-text').innerText = `箱の空き: 残り ${remainingVol} vol`;
+      const volEl = document.getElementById('total-vol-text');
+      volEl.innerText = `${totalVol.toLocaleString()} vol・${Math.floor(totalVol / 1000) + 1}箱目 ${boxUsageRate}%`;
+      volEl.title = `${Math.floor(totalVol / 1000) + 1}箱目の使用率 ${boxUsageRate}% / 箱の空き 残り ${remainingVol} vol`;
 
       const confirmBtn = document.getElementById('confirm-btn');
       confirmBtn.innerText = !isRegistered ? '未登録のため注文できません' : orderClosedMessage ? '現在ご注文を停止しています' : `注文内容を確認する (${totalCount}点)`;
-      confirmBtn.disabled = !isRegistered || !!orderClosedMessage || totalCount === 0;
+      confirmBtn.disabled = !isRegistered || !!orderClosedMessage || totalCount === 0 || pendingBlock;
+      if (pendingBlock && isRegistered) confirmBtn.innerText = '前回の注文を確認しています';
     }
 
     // 二重送信防止ID: カートと一緒に端末へ保存し、注文が成功したときだけ消す(開き直しても同じID)。
@@ -1440,9 +1535,24 @@
     let currentClientOrderId = null;
     let currentClientOrderSig = '';
     function orderSignature() {
-      const parts = allProducts.filter(p => cart[p.id] > 0).map(p => p.id + 'x' + cart[p.id]).sort();
+      const parts = allProducts.filter(p => cart[p.key] > 0).map(p => p.key + 'x' + cart[p.key]).sort();
       return parts.join(',') + '|' + Array.from(selectedNgDates).sort().join(',');
     }
+    // ---- 送信中の注文(応答を受けるまで端末に残す) ----
+    function loadPending() {
+      try {
+        const raw = getStorageItem(PENDING_ORDER_KEY);
+        if (!raw) return null;
+        const o = JSON.parse(raw);
+        if (!o || !o.payload || !o.payload.clientOrderId || !Array.isArray(o.payload.items)) return null;
+        return o;
+      } catch (e) { return null; }
+    }
+    function savePending(payload) {
+      try { setStorageItem(PENDING_ORDER_KEY, JSON.stringify({ payload: payload, sentAt: Date.now() })); } catch (e) {}
+    }
+    function clearPending() { removeStorageItem(PENDING_ORDER_KEY); }
+
     function persistOrderId() {
       try { setStorageItem(ORDER_ID_KEY, JSON.stringify({ id: currentClientOrderId, sig: currentClientOrderSig })); } catch(e) {}
     }
@@ -1513,7 +1623,7 @@
       const items = [];
       let subtotal = 0, totalVol = 0, count = 0, hasAsk = false;
       allProducts.forEach(p => {
-        const qty = cart[p.id] || 0;
+        const qty = cart[p.key] || 0;
         if (qty <= 0) return;
         items.push(p);
         if (p.isAsk) hasAsk = true; else subtotal += p.price * qty;
@@ -1534,7 +1644,7 @@
       const t = computeTotals();
 
       t.items.forEach(p => {
-        const qty = cart[p.id] || 0;
+        const qty = cart[p.key] || 0;
         const priceStr = p.isAsk ? 'ASK（後日ご連絡）' : `¥${(p.price * qty).toLocaleString()}`;
         const row = document.createElement('div');
         row.className = 'order-item-row';
@@ -1545,7 +1655,7 @@
       // 前回の注文からのおすすめ商品（カートに入っておらず、かつ在庫あり）
       const recCandidates = (userHistory.lastOrderItems || []).map(name => {
         return allProducts.find(p => p.name === name);
-      }).filter(p => p && p.stock > 0 && (!cart[p.id] || cart[p.id] === 0));
+      }).filter(p => p && p.stock > 0 && (!cart[p.key] || cart[p.key] === 0));
 
       if (recCandidates.length > 0) {
         recContainer.style.display = 'block';
@@ -1559,7 +1669,7 @@
                   <span class="recommend-item-price">${p.isAsk ? 'ASK（後日ご連絡）' : '¥' + p.price.toLocaleString()}</span>
                   <div style="font-size:0.75rem; color:#555;">在庫: ${Number(p.stock) || 0}個</div>
                 </div>
-                <button class="recommend-add-btn" data-rec-id="${escapeHtml(p.id)}">＋ 1個追加</button>
+                <button class="recommend-add-btn" data-rec-id="${escapeHtml(p.key)}">＋ 1個追加</button>
               </div>
             `).join('')}
           </div>
@@ -1576,7 +1686,7 @@
       summaryBox.innerHTML = `
         <div>数量: 計 ${t.count} 点 / 容積: ${t.totalVol} vol (約${(t.totalVol / 1000).toFixed(1)}箱)</div>
         <div>小計(税抜): ¥${t.subtotal.toLocaleString()}${t.hasAsk ? ' + ASK' : ''}</div>
-        <div>送料: ${t.sh.mode === 'fixed' ? '¥' + t.sh.fee.toLocaleString() + '(税抜)' : t.sh.mode === 'cod' ? '着払い' : '別途ご連絡'}</div>
+        <div>送料: ${t.sh.mode === 'fixed' ? '¥' + t.sh.fee.toLocaleString() + '(税抜)' : shippingText(t.sh)}</div>
         <div>消費税(10%): ¥${t.tax.toLocaleString()}</div>
         ${t.hasAsk ? '<div style="font-size:0.75rem;color:#555;">※ASK商品は金額に含まれていません(後日ご連絡します)</div>' : ''}
         ${unset ? '<div style="font-size:0.75rem;color:#555;">※送料は含まれていません(別途ご連絡します)</div>' : ''}
@@ -1587,8 +1697,8 @@
     }
 
     function addRecommendToCart(productId) {
-      const p = allProducts.find(item => String(item.id) === String(productId));
-      if (!p || p.stock <= 0) return;
+      const p = allProducts.find(item => item.key === String(productId));
+      if (!p || p.stock <= 0 || cartLocked()) return;
       cart[productId] = 1;
       saveCartToStorage();
       ensureOrderId();
@@ -1610,7 +1720,7 @@
     function showOrderError(opts) {
       const b = document.getElementById('order-error-banner');
       b.className = 'order-error' + (opts.danger ? ' danger' : '');
-      b.style.display = 'block';
+      b.style.display = 'flex';
       document.getElementById('order-error-title').textContent = opts.title || '';
       const d = document.getElementById('order-error-desc');
       d.textContent = opts.desc || '';
@@ -1655,64 +1765,38 @@
       if (selectedNgDates.size > 0) msg += `受取不可日: ${Array.from(selectedNgDates).sort().map(ngDateLabel).join(', ')}\n`;
       msg += `-------------------\n`;
       t.items.forEach(p => {
-        const q = cart[p.id];
+        const q = cart[p.key];
         msg += `・${p.name} × ${q} ${p.isAsk ? '(ASK)' : '(¥' + (p.price * q).toLocaleString() + ')'}\n`;
       });
       msg += `-------------------\n小計(税抜): ¥${t.subtotal.toLocaleString()}${t.hasAsk ? ' + ASK' : ''}\n送料: ${shippingText(t.sh)}\n`;
       if (notes) msg += `備考: ${notes}\n`;
       msg += `\n※サイトから送信できなかったため、LINEで送ります。正式な受注は川畑水産からの確認連絡をもって確定となります。\n`;
+      // LINEで送る場合は、送信中の注文を残さない(あとで開き直したときに二重の注文にならないように)
+      clearPending();
+      pendingBlock = false;
+      showNotice('notice-pending', false);
       window.location.href = `https://line.me/R/oaMessage/${OFFICIAL_LINE_ID}/?${encodeURIComponent(msg)}`;
     }
 
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     let isSubmitting = false;
 
-    async function submitOrder() {
-      if (isSubmitting) return;
-      if (orderClosedMessage) {
-        showOrderError({ title: orderClosedMessage, danger: true });
-        return;
-      }
-      const t = computeTotals();
-      if (t.items.length === 0) return;
-      clearOrderError();
-
-      // LINEの認証が切れそうなら送らずに案内(送っても認証切れで失敗するため)
-      if (idTokenExpiringSoon()) {
-        Kawabata.handleAuthFailure('customer', { code: 'AUTH_REQUIRED' });
-        showOrderError({
-          title: 'LINEの認証が切れています',
-          desc: isInLineClient() ? 'LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）' : '画面の案内から再ログインしてください（カートは保存されています）',
-          danger: true
-        });
-        return;
-      }
-
-      ensureOrderId();
-      const notes = (document.getElementById('order-notes').value || '').trim().slice(0, 200);
-      const payload = {
-        clientOrderId: currentClientOrderId,
-        items: t.items.map(p => ({ id: p.id, category: p.category, name: p.name, qty: cart[p.id] })),
-        ngDates: Array.from(selectedNgDates).sort(),
-        notes: notes,
-        expectedSubtotal: t.subtotal // 画面に表示していた税抜小計(ASK除く)
-      };
-
-      const overlay = document.getElementById('loading-overlay');
+    // 注文を送る(送信前に「送信中の注文」として保存し、応答を受けたら消す)。
+    // 通信エラー・SERVER_ERROR・BUSY は最大3回まで自動再送、IN_PROGRESS は10秒おきに最大6回、同じIDで確認する。
+    // 戻り値: { res, lastError }。応答が確定した(成功・サーバーが断った)ときだけ保存を消す。
+    async function postOrder(payload, ui) {
       const statusText = document.getElementById('loading-status-text');
       const subText = document.getElementById('loading-sub-text');
+      const overlay = document.getElementById('loading-overlay');
       isSubmitting = true;
       overlay.classList.add('active');
-      if (statusText) statusText.innerText = '注文を送信しています...';
+      if (statusText) statusText.innerText = ui && ui.status || '注文を送信しています...';
       if (subText) subText.innerText = '画面を閉じずにお待ちください';
-
-      // 同じ clientOrderId で送る。通信エラー・SERVER_ERROR・BUSY は最大3回まで自動再送、
-      // IN_PROGRESS(受付確認中)は10秒おきに最大6回、同じIDで確認する。
       let res = null, lastError = null, netTries = 0, ipChecks = 0;
       try {
         while (true) {
           try {
-            res = await Kawabata.submitOrder(payload);
+            res = await Kawabata.submitOrder(payload, { silentAuth: true });
           } catch (err) {
             lastError = err; res = null;
             netTries++;
@@ -1745,8 +1829,178 @@
         overlay.classList.remove('active');
         isSubmitting = false;
       }
+      // 受け付けた・サーバーがはっきり断った(在庫不足・価格変更など)ときは、送信中の印を外す。
+      // 通信エラー・混雑・確認中・認証切れは「届いたかもしれない」ので残す。
+      const code = res && res.code;
+      if (res && (res.status === 'success' || (res.status === 'error' && ['OUT_OF_STOCK', 'PRICE_CHANGED', 'BAD_REQUEST', 'NOT_FOUND', 'NOT_REGISTERED', 'ORDER_CLOSED', 'CONFLICT', 'RATE_LIMITED', 'CONFIG_ERROR', 'FORBIDDEN'].indexOf(code) >= 0))) clearPending();
+      return { res: res, lastError: lastError };
+    }
 
+    // 前回送った注文が届いたかを、「確認だけ」(checkOnly)で調べる。在庫にも注文にも触れない。
+    // 戻り値: { state: 'found', res } 届いていた / { state: 'none' } 届いていない / { state: 'unknown', res, lastError } 確認できない
+    async function checkPendingArrived(clientOrderId, statusText) {
+      const out = await postOrder({ clientOrderId: clientOrderId, checkOnly: true }, { status: statusText || '前回の注文を確認しています...' });
+      const res = out.res;
+      if (res && res.status === 'success') return res.found === false ? { state: 'none' } : { state: 'found', res: res };
+      return { state: 'unknown', res: res, lastError: out.lastError };
+    }
+
+    // 届いていなかった注文の中身を、カートに戻す(自動では送らない)
+    function restoreCartFromPending(payload) {
+      Object.keys(cart).forEach(k => { cart[k] = 0; });
+      (payload.items || []).forEach(it => {
+        const q = Number(it.qty) || 0;
+        if (q > 0 && it.id) cart[keyOf(it.category, it.id)] = q;
+      });
+      if (Array.isArray(payload.ngDates)) {
+        const today = isoDate(new Date());
+        selectedNgDates = new Set(payload.ngDates.filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x)) && String(x) > today));
+        try { setStorageItem(NG_DATES_CACHE_KEY, JSON.stringify(Array.from(selectedNgDates))); } catch (e) {}
+      }
+      const notesEl = document.getElementById('order-notes');
+      if (notesEl && payload.notes) { notesEl.value = String(payload.notes).slice(0, 200); try { setStorageItem(ORDER_NOTES_KEY, notesEl.value); } catch (e) {} }
+      // 届いていない注文は、同じ注文IDのまま送り直せる(もし遅れて届いていても、二重には登録されない)
+      currentClientOrderId = String(payload.clientOrderId);
+      currentClientOrderSig = orderSignature();
+      persistOrderId();
+      saveCartToStorage();
+    }
+
+    // 画面を開き直したとき、前回の注文が届いたかを確認する(確認だけ。届いていなければ自動では送らない)
+    async function resolvePendingOrder(manual) {
+      const pend = loadPending();
+      if (!pend) { pendingBlock = false; showNotice('notice-pending', false); updateSummary(); return; }
+      const old = Date.now() - Number(pend.sentAt || 0) > PENDING_MAX_AGE;
+      showNotice('notice-pending', false);
+      const chk = await checkPendingArrived(pend.payload.clientOrderId);
+      if (lockToast) { try { lockToast.close(); } catch (e) {} lockToast = null; }
+      if (chk.state !== 'unknown') showNotice('notice-auth', false);   // 確認できた=認証は有効
+      if (chk.state === 'found') {
+        pendingBlock = false;
+        onOrderSuccess(chk.res, true);
+        return;
+      }
+      if (chk.state === 'none') {
+        clearPending();
+        pendingBlock = false;
+        if (old) {
+          cartNoticeLines.push('24時間以上前に送った注文は、届いていませんでした。必要なら、もう一度ご注文ください');
+        } else {
+          restoreCartFromPending(pend.payload);
+          cartNoticeLines.push('前回の注文は届いていませんでした。内容を確認して、もう一度送ってください');
+        }
+        renderCartNotice();
+        const area = document.getElementById('notice-area'); if (area && document.getElementById('main-ui').style.display !== 'none') area.style.display = 'block';
+        if (allProducts.length > 0) renderProducts();
+        if (manual) { await fetchProducts(extractUserId(), true).catch(() => {}); }
+        updateSummary();
+        return;
+      }
+      if (old) {
+        // 24時間を超えた注文は、確認できなくても捨てる(今さら新しい注文として通さない)
+        clearPending();
+        pendingBlock = false;
+        cartNoticeLines.push('24時間以上前に送った注文は、届いたか確認できませんでした。LINEに注文確認が届いているかご確認ください');
+        renderCartNotice();
+        updateSummary();
+        return;
+      }
+      // まだ確認できない(通信・混雑・認証)。カートは触らず、もう一度確認できるようにする
+      const res = chk.res;
+      pendingBlock = true;
+      const authBad = res && (res.code === 'AUTH_REQUIRED' || res.code === 'SESSION_EXPIRED');
+      const txt = authBad ? '前回の注文を確認できませんでした。LINEの認証が切れています。上の案内に従ってください' : '前回の注文が届いたか、まだ確認できません。電波の良い場所で［もう一度確認］を押してください';
+      if (authBad) showAuthExpired();
+      const area = document.getElementById('notice-area'); if (area && document.getElementById('main-ui').style.display !== 'none') area.style.display = 'block';
+      showNotice('notice-pending', true, txt);
+      if (manual) { await fetchProducts(extractUserId(), true).catch(() => {}); }
+      updateSummary();
+    }
+
+    // 送信中の注文と今の確認画面が同じ内容か(品目・数量・金額・受取不可日・備考)
+    function sameOrderPayload(a, b) {
+      const key = o => (o.items || []).map(i => i.category + '|' + normId(i.id) + 'x' + i.qty).sort().join(',');
+      return key(a) === key(b)
+        && Number(a.expectedSubtotal) === Number(b.expectedSubtotal)
+        && Number(a.expectedShippingFee || 0) === Number(b.expectedShippingFee || 0)
+        && (a.ngDates || []).slice().sort().join(',') === (b.ngDates || []).slice().sort().join(',')
+        && String(a.notes || '') === String(b.notes || '');
+    }
+
+    async function submitOrder() {
+      if (isSubmitting) return;
+      if (orderClosedMessage) {
+        showOrderError({ title: orderClosedMessage, danger: true });
+        return;
+      }
+      const pend = loadPending();
+      const t = computeTotals();
+      if (!pend && t.items.length === 0) return;
+      if (pend && t.items.length === 0) { await resolvePendingOrder(true); return; }
+      clearOrderError();
+
+      // LINEの認証が切れそうなら送らずに案内(送っても認証切れで失敗するため)
+      if (idTokenExpiringSoon()) {
+        showAuthExpired();
+        return;
+      }
+
+      const notes = (document.getElementById('order-notes').value || '').trim().slice(0, 200);
+      const mkPayload = () => ({
+        clientOrderId: currentClientOrderId,
+        items: t.items.map(p => ({ id: p.id, category: p.category, qty: cart[p.key] })),
+        ngDates: Array.from(selectedNgDates).sort(),
+        notes: notes,
+        expectedSubtotal: Math.round(t.subtotal), // 画面に表示していた税抜小計(ASK除く)。必ず送る
+        expectedShippingFee: Math.round(t.fee)     // 画面に表示していた送料(固定のときの額。それ以外は0)
+      });
+
+      let payload;
+      if (pend) {
+        const fresh = Date.now() - Number(pend.sentAt || 0) <= PENDING_MAX_AGE;
+        // 前回の送信と同じ内容のときだけ、同じ注文IDで送り直す(二重注文の防止)
+        if (fresh && t.items.length > 0 && sameOrderPayload(pend.payload, Object.assign(mkPayload(), { clientOrderId: pend.payload.clientOrderId }))) {
+          payload = pend.payload;
+        } else {
+          // 内容が違う(または24時間以上前)。先に前回の注文が届いたか確認だけする
+          const chk = await checkPendingArrived(pend.payload.clientOrderId);
+          if (chk.state === 'found') {
+            // 前回の注文は受け付け済み。今の内容は送らない(カートはそのまま残す)
+            clearPending();
+            pendingBlock = false;
+            if (currentClientOrderId === pend.payload.clientOrderId) { currentClientOrderId = null; currentClientOrderSig = ''; removeStorageItem(ORDER_ID_KEY); }
+            closeModal();
+            clearOrderError();
+            showNotice('notice-pending', false);
+            showDone(chk.res, '前回の注文はすでに受け付けられていました。いま確認画面にあった内容は、まだ送っていません。必要なら、内容を確認してもう一度ご注文ください。');
+            updateSummary();
+            return;
+          }
+          if (chk.state === 'unknown') {
+            Kawabata.debugLog('前回の注文の確認ができませんでした:', chk.res || chk.lastError);
+            handleOrderFailure(chk.res, chk.lastError);
+            return;
+          }
+          // 届いていなかった: 前回の送信中の注文を捨てて、今のカートを新しい注文IDで送る
+          clearPending();
+          pendingBlock = false;
+          showNotice('notice-pending', false);
+          if (currentClientOrderId === pend.payload.clientOrderId) { currentClientOrderId = null; currentClientOrderSig = ''; }
+          if (t.items.length === 0) { updateSummary(); return; }
+          ensureOrderId();
+          payload = mkPayload();
+          savePending(payload);
+        }
+      } else {
+        ensureOrderId();
+        payload = mkPayload();
+        savePending(payload);
+      }
+
+      const out = await postOrder(payload, {});
+      const res = out.res, lastError = out.lastError;
       if (res && res.status === 'success') {
+        pendingBlock = false;
         onOrderSuccess(res);
       } else {
         Kawabata.debugLog("注文送信が失敗:", res || lastError);
@@ -1765,9 +2019,19 @@
       ];
     }
 
+    // サーバーの {id, category?, name?} から、画面の商品を探す(同じIDが複数あればカテゴリ・名前で絞る)
+    function findProductFor(it) {
+      let c = allProducts.filter(p => p.nid === normId(it.id));
+      if (c.length > 1 && it.category) c = c.filter(p => p.category === it.category);
+      if (c.length > 1 && it.name) { const n = c.filter(p => p.name === it.name); if (n.length) c = n; }
+      if (c.length > 1) { const inCart = c.filter(p => cart[p.key] > 0); if (inCart.length) c = inCart; }
+      return c[0] || null;
+    }
+
     function handleOrderFailure(res, netErr) {
       const code = res && res.code;
-      const msg = res && res.message;
+      // サーバーの文が日本語でなければ(英語の例外文など)そのまま見せない
+      const msg = (res && res.message && /[\u3040-\u30ff\u4e00-\u9fff]/.test(String(res.message))) ? res.message : '';
 
       if (!res) {
         // 通信エラー
@@ -1780,7 +2044,7 @@
       }
       if (code === 'OUT_OF_STOCK') {
         const short = Array.isArray(res.items) ? res.items : [];
-        const lines = short.map(it => Number(it.available) > 0 ? `${it.name}は残り${Number(it.available)}点です` : `${it.name}は売り切れです`);
+        const lines = short.map(it => { const nm = it.name || (findProductFor(it) || {}).name || '商品'; return Number(it.available) > 0 ? `${nm}は残り${Number(it.available)}点です` : `${nm}は売り切れです`; });
         showOrderError({
           title: '在庫が足りない商品があります',
           lines: lines,
@@ -1796,16 +2060,25 @@
       if (code === 'PRICE_CHANGED') {
         if (Array.isArray(res.products)) {
           res.products.forEach(r => {
-            const p = allProducts.find(x => String(x.id) === String(r.id));
+            const p = findProductFor(r);
             if (!p) return;
-            if (r.appliedPrice === null) { p.isAsk = true; p.price = 0; }
+            if (r.appliedPrice === null || (isFinite(Number(r.appliedPrice)) && Number(r.appliedPrice) <= 0)) { p.isAsk = true; p.price = 0; }
             else if (isFinite(Number(r.appliedPrice))) { p.isAsk = false; p.price = Number(r.appliedPrice); }
           });
-          renderProducts();
-          updateSummary();
-          calculateModalTotal();
         }
-        showOrderError({ title: '価格が変わりました。確認してもう一度送信してください', danger: false });
+        // 送料が変わったとき(extra.shippingFee)は、表示中の送料も直す
+        let shipChanged = false;
+        if (res.shippingFee !== undefined && res.shippingFee !== null && isFinite(Number(res.shippingFee)) && customerMaster) {
+          const nf = Number(res.shippingFee);
+          if (nf !== getShipping().fee) shipChanged = true;
+          customerMaster.shippingFee = nf;
+          if (res.shippingMode) customerMaster.shippingMode = res.shippingMode;
+          else if (nf > 0) customerMaster.shippingMode = 'fixed';
+        }
+        renderProducts();
+        updateSummary();
+        calculateModalTotal();
+        showOrderError({ title: shipChanged ? '送料が変わりました。金額を確認してもう一度送信してください' : '価格が変わりました。金額を確認してもう一度送信してください', danger: false });
         refreshCatalogQuietly();
         return;
       }
@@ -1826,18 +2099,14 @@
         return;
       }
       if (code === 'AUTH_REQUIRED' || code === 'SESSION_EXPIRED') {
-        // 案内(再ログイン／閉じて開き直し)は common.js が出す。再送ボタンは出さない
-        showOrderError({
-          title: 'LINEの認証が切れました',
-          desc: isInLineClient() ? 'LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）' : '画面の案内から再ログインしてください（カートは保存されています）',
-          danger: true
-        });
+        // 案内は1か所だけ(この枠)。再送ボタンは出さない
+        showAuthExpired();
         return;
       }
       if (code === 'SERVER_ERROR' || code === 'BUSY') {
         showOrderError({
-          title: code === 'BUSY' ? '⚠️ ただいま混み合っています' : '⚠️ サーバーでエラーが発生しました',
-          desc: 'カートの内容は保存されています。少し時間をおいて再送するか、公式LINEからご注文ください。',
+          title: code === 'BUSY' ? '混み合っています。少し待ってもう一度' : '⚠️ サーバーでエラーが発生しました',
+          desc: code === 'BUSY' ? 'カートの内容は保存されています。しばらくしてから［今すぐ再送する］を押してください。' : 'カートの内容は保存されています。少し時間をおいて再送するか、公式LINEからご注文ください。',
           buttons: retryAndLineButtons()
         });
         return;
@@ -1854,8 +2123,9 @@
     // 在庫不足の商品を、数を合わせる(残数まで)か外す
     function fixShortage(short, removeAll) {
       short.forEach(it => {
-        const id = it.id;
-        if (cart[id] === undefined) return;
+        const fp = findProductFor(it);
+        const id = fp ? fp.key : null;
+        if (!id || cart[id] === undefined) return;
         const avail = Number(it.available) || 0;
         if (removeAll || avail <= 0) cart[id] = 0;
         else cart[id] = Math.min(cart[id], avail);
@@ -1873,8 +2143,10 @@
       showOrderError({ title: removeAll ? '外しました。内容を確認して送信してください' : '数を合わせました。内容を確認して送信してください' });
     }
 
-    function onOrderSuccess(res) {
+    function onOrderSuccess(res, fromPending) {
       // 正常完了時のみカート・受取不可日・備考・注文IDを消す(次の注文は新しいIDにする)
+      clearPending();
+      showNotice('notice-pending', false);
       currentClientOrderId = null;
       currentClientOrderSig = '';
       Object.keys(cart).forEach(id => { cart[id] = 0; });
@@ -1892,13 +2164,14 @@
     }
 
     // 完了表示: 金額はサーバーの応答(subtotal / tax / total)を使う。控えはサーバーからLINEに届く
-    function showDone(res) {
+    function showDone(res, lead) {
       const yen = v => '¥' + Number(v).toLocaleString();
       const has = v => v !== undefined && v !== null && isFinite(Number(v));
       const unset = res.shippingMode === 'unset';
-      const shipTxt = res.shippingMode === 'cod' ? '着払い' : res.shippingMode === 'fixed' ? yen(res.shippingFee || 0) + '(税抜)' : '別途ご連絡';
+      const shipTxt = res.shippingMode === 'cod' ? '着払い' : res.shippingMode === 'free' ? '送料0円' : res.shippingMode === 'fixed' ? yen(res.shippingFee || 0) + '(税抜)' : '別途ご連絡';
       let html = '';
-      if (res.duplicate) html += '<div style="background:#eaf3fc;border-radius:6px;padding:8px;margin-bottom:8px;font-size:0.85rem;">この注文はすでに受け付け済みです（二重には登録されていません）。</div>';
+      if (lead) html += `<div style="background:#fff4e5;border-radius:6px;padding:8px;margin-bottom:8px;font-size:0.85rem;line-height:1.5;">${escapeHtml(lead)}</div>`;
+      else if (res.duplicate) html += '<div style="background:#eaf3fc;border-radius:6px;padding:8px;margin-bottom:8px;font-size:0.85rem;">この注文はすでに受け付け済みです（二重には登録されていません）。</div>';
       if (res.orderId) html += `<div style="text-align:center;margin-bottom:8px;">注文番号<div style="font-size:1.3rem;font-weight:bold;color:var(--primary-color);word-break:break-all;">${escapeHtml(res.orderId)}</div></div>`;
       html += '<div class="modal-summary" style="text-align:left;margin-top:0;">';
       if (has(res.subtotal)) html += `<div>小計(税抜): ${yen(res.subtotal)}${res.hasAsk ? ' + ASK' : ''}</div>`;

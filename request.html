@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file request.html
   @title 生体リクエスト・受注採集要望フォーム
-  @version 2.8.0
+  @version 2.8.1
   @lastModified 2026-12-13 12:00:00 JST
   @modifiedBy Claude
-  @note v2.8.0: 品目は数量(数字・＋−)と単位(匹/個/ペア/株)で送信(items[{category,species,qty,unit,size,budget}]) / clientRequestId で二重送信を防止 / 入力の下書きを sessionStorage に保存 / 送信後は自動でLINEへ移動せず受付番号を大きく表示(任意でLINEに控えを送る) / LINE表示名バッジをフォーム先頭へ / getMyProfile は silentAuth / 入力欄16px・文字12px以上・コントラスト改善。 v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
+  @note v2.8.1: 混雑(BUSY)は「混み合っています。少し待ってもう一度」・英語のサーバー文は見せない・320pxで横にはみ出さない(折り返し)・同意チェックと「← 戻る」のタップ領域を44px以上に・認証切れの案内は common.js 2.8.1(カートの文言なし)。 v2.8.0: 品目は数量(数字・＋−)と単位(匹/個/ペア/株)で送信(items[{category,species,qty,unit,size,budget}]) / clientRequestId で二重送信を防止 / 入力の下書きを sessionStorage に保存 / 送信後は自動でLINEへ移動せず受付番号を大きく表示(任意でLINEに控えを送る) / LINE表示名バッジをフォーム先頭へ / getMyProfile は silentAuth / 入力欄16px・文字12px以上・コントラスト改善。 v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>生体リクエスト・受注採集要望フォーム - 川畑水産（観賞魚）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.0"></script>
+  <script src="assets/common.js?v=2.8.1"></script>
   <style>
     :root {
       --primary-color: #005bac;
@@ -194,7 +194,11 @@
       user-select: none;
       padding: 6px 0;
     }
-    .terms-checkbox { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary-color); cursor: pointer; }
+    .terms-checkbox { width: 24px; height: 24px; margin-top: 0; flex: none; accent-color: var(--primary-color); cursor: pointer; }
+    .terms-agree-label { min-height: 44px; align-items: center; }
+    body { overflow-x: hidden; }
+    .container, .container * { overflow-wrap: anywhere; }
+    .container input, .container select, .container textarea, .container button { max-width: 100%; }
 
     /* 送信ボタン */
     .submit-btn {
@@ -274,7 +278,7 @@
   <div class="sticky-header-container">
     <header>
       <div class="header-title-box">
-        <a href="index.html" class="nav-link-btn" style="padding:10px 14px; border-radius:22px; white-space:nowrap;">← 戻る</a>
+        <a href="index.html" class="nav-link-btn" style="padding:0 14px; min-height:44px; border-radius:22px; white-space:nowrap;">← 戻る</a>
         <div class="header-title">生体リクエスト・採集要望</div>
       </div>
     </header>
@@ -589,12 +593,31 @@
         sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d));
       } catch (e) {}
     }
-    function clearDraft() { try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) {} }
+    function clearDraft() { try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) {} try { localStorage.removeItem(AUTH_DRAFT_KEY); } catch (e) {} }
+    // 認証切れで「LINEの画面を閉じて開き直す」ことになっても入力が消えないよう、そのときだけ端末にも1つ控える(6時間・送信成功で消す)
+    const AUTH_DRAFT_KEY = 'kawabata_request_draft_auth_v1';
+    function saveDraftForRelogin() {
+      try {
+        saveDraft();
+        const raw = sessionStorage.getItem(DRAFT_KEY);
+        if (raw) localStorage.setItem(AUTH_DRAFT_KEY, JSON.stringify({ at: Date.now(), draft: raw }));
+      } catch (e) {}
+    }
+    function loadDraftRaw() {
+      try {
+        const raw = sessionStorage.getItem(DRAFT_KEY);
+        if (raw) return raw;
+        const a = JSON.parse(localStorage.getItem(AUTH_DRAFT_KEY) || 'null');
+        if (a && a.draft && Date.now() - Number(a.at || 0) < 6 * 3600 * 1000) return a.draft;
+        localStorage.removeItem(AUTH_DRAFT_KEY);
+      } catch (e) {}
+      return null;
+    }
 
     // 下書きがあれば復元する。復元したら true
     function restoreDraft() {
       try {
-        const raw = sessionStorage.getItem(DRAFT_KEY);
+        const raw = loadDraftRaw();
         if (!raw) return false;
         const d = JSON.parse(raw);
         if (!d || !Array.isArray(d.items) || d.items.length === 0) return false;
@@ -789,9 +812,13 @@
         } else {
           // RATE_LIMITED 等: サーバーの message を表示。入力内容は残したままボタンを戻す(finally)
           if (result && (result.code === 'AUTH_REQUIRED' || result.code === 'SESSION_EXPIRED')) {
-            // 再ログイン(または閉じて開き直し)の案内は common.js が表示する。入力内容は下書きに残っている
+            // 再ログイン(または閉じて開き直し)の案内は common.js が表示する。入力内容は画面と下書きに残す
+            saveDraftForRelogin();
+            alert('LINEの認証が切れたため、送信できませんでした。入力した内容は残っています。案内に従って再ログインしてから、もう一度送信してください。');
           } else {
-            alert((result && result.message) || '送信に失敗しました。時間をおいてもう一度お試しください。');
+            const jp = result && result.message && /[\u3040-\u30ff\u4e00-\u9fff]/.test(String(result.message));
+            if (result && result.code === 'BUSY') alert('混み合っています。少し待ってもう一度送信してください（入力内容は残っています）。');
+            else alert(jp ? result.message : '送信に失敗しました。時間をおいてもう一度お試しください。');
           }
         }
       } catch (err) {

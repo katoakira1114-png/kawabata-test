@@ -1,10 +1,10 @@
 /**
  * =============================================================================
  * 川畑水産 システム共通ライブラリ (assets/common.js)
- * @version 2.8.0
+ * @version 2.8.1
  * @lastModified 2026-12-13 12:00:00 JST
  * @modifiedBy Claude
- * @note v2.8.0: トーストは出しっぱなしでも✕で閉じられる・表示位置を上げられる(bottomOffset / body[data-toast-offset])・role付与 / 認証切れ: LINE内では liff.login を呼ばず「閉じて開き直し」案内(liff.logout は先に呼ばない) / BUSY は自動で最大2回再試行(noRetry で無効) / 認証失敗・ログアウトで業務キャッシュを消去(洋上の未送信キューは残す) / スタッフログインに「あとでログイン」(上部の細い帯に縮む)・LINEログイン後の自動続行 / verifySession の expiresAt を保存し残り3日未満で再ログイン案内。 v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
+ * @note v2.8.1: 上部の帯(ログインが必要です 等)は画面の一番上に押し下げて表示し、ヘッダーのボタンを隠さない・すべて✕で閉じられる / 顧客の認証切れ案内の「閉じる」ボタンをやめた(LINEの画面を閉じない。トーストは✕でトーストだけ閉じる)・文言からカートを外した / silentAuth の呼び出し側が案内を出せる / 業務キャッシュの消去対象から「送信中の注文」を外した。 v2.8.0: トーストは出しっぱなしでも✕で閉じられる・表示位置を上げられる(bottomOffset / body[data-toast-offset])・role付与 / 認証切れ: LINE内では liff.login を呼ばず「閉じて開き直し」案内(liff.logout は先に呼ばない) / BUSY は自動で最大2回再試行(noRetry で無効) / 認証失敗・ログアウトで業務キャッシュを消去(洋上の未送信キューは残す) / スタッフログインに「あとでログイン」(上部の細い帯に縮む)・LINEログイン後の自動続行 / verifySession の expiresAt を保存し残り3日未満で再ログイン案内。 v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
  * =============================================================================
  */
 
@@ -22,7 +22,7 @@
 
   const KawabataConfig = {
     // 環境 ('production' | 'test')
-    VERSION: '2.8.0',
+    VERSION: '2.8.1',
     ENV: IS_PROD_SITE ? 'production' : 'test',
 
     // GAS Web App エンドポイント (本番 / テスト自動切替)
@@ -169,12 +169,12 @@
   // 残すもの: 顧客側の一覧・カート・受取不可日・選択中タブ、洋上の未送信キュー、表示設定
   const KEEP_KEYS = [
     'kawabata_catalog_cache_v1', 'kawabata_cart_cache_v1', 'kawabata_ng_dates_v1', 'kawabata_active_tab',
-    'kawabata_cart_names_v1', 'kawabata_order_notes_v1', 'kawabata_client_order_id_v1',
+    'kawabata_cart_names_v1', 'kawabata_order_notes_v1', 'kawabata_client_order_id_v1', 'kawabata_pending_order_v1',
     'kawabata_collect_sync_queue_v1', 'kawabata_boat_sync_queue_v3',
     'kawabata_boat_sunlight_mode', 'kawabata_boat_show_completed', 'kawabata_boat_datasource_mode_v3',
     'kawabata_notice_failed_v1', 'kawabata_picking_checks_v2', 'kawabata_summary_checks_v2',
     'kawabata_boat_requests_data_v3', 'kawabata_boat_rejected_v1',
-    'kawabata_phone', 'kawabata_cust_name'
+    'kawabata_phone', 'kawabata_cust_name', 'kawabata_request_draft_auth_v1'
   ];
   function clearBusinessCaches() {
     try {
@@ -198,10 +198,10 @@
       const inClient = (typeof liff !== 'undefined' && typeof liff.isInClient === 'function') ? (function () { try { return liff.isInClient(); } catch (e) { return false; } })() : false;
       const onClose = () => { customerAuthToast = null; };
       if (inClient) {
-        // LINEアプリ内では liff.login が効かないので、閉じて開き直してもらう(カートは端末に保存済み)
-        customerAuthToast = showToast('LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）', {
-          type: 'error', duration: 0, actionLabel: '閉じる', onClose: onClose,
-          onAction: function () { try { liff.closeWindow(); } catch (e) {} }
+        // LINEアプリ内では liff.login が効かないので、閉じて開き直してもらう。
+        // 「閉じる」ボタンは置かない(お知らせの✕でお知らせだけ閉じる。LINEの画面は閉じない)
+        customerAuthToast = showToast('LINEの認証が切れました。LINEの画面をいったん閉じて、もう一度開いてください', {
+          type: 'error', duration: 0, onClose: onClose
         });
       } else if (!KawabataConfig.LIFF_ID_CUSTOMER) {
         alert("テスト用LIFF未設定のためLINEログインできません");
@@ -252,36 +252,38 @@
   // 画面上部の細い帯(消えない案内。必要なら✕で閉じられる)
   function showBand(id, message, opts = {}) {
     if (!document.body) return null;
+    // 帯は画面の一番上に「押し下げて」置く(fixedで重ねない)。ヘッダーのボタンを隠さない
     let box = document.getElementById('kawabata-band-box');
     if (!box) {
       box = document.createElement('div');
       box.id = 'kawabata-band-box';
-      box.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;display:flex;flex-direction:column;';
-      document.body.appendChild(box);
+      box.style.cssText = 'position:relative;z-index:99998;display:flex;flex-direction:column;width:100%;';
+      document.body.insertBefore(box, document.body.firstChild);
     }
     const old = document.getElementById(id);
     if (old) old.remove();
     const el = document.createElement('div');
     el.id = id;
     el.setAttribute('role', 'status');
-    el.style.cssText = 'background:#92400e;color:#fff;font-size:14px;font-weight:bold;padding:2px 10px;display:flex;align-items:center;justify-content:center;gap:10px;min-height:40px;font-family:-apple-system,sans-serif;line-height:1.3;';
+    el.style.cssText = 'background:#92400e;color:#fff;font-size:14px;font-weight:bold;padding:2px 4px 2px 10px;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;font-family:-apple-system,sans-serif;line-height:1.3;box-sizing:border-box;';
     const msg = document.createElement('span');
     msg.textContent = message;
+    msg.style.cssText = 'flex:0 1 auto;min-width:0;overflow-wrap:anywhere;';
     el.appendChild(msg);
     if (opts.actionLabel && typeof opts.onAction === 'function') {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = opts.actionLabel;
-      b.style.cssText = 'background:#fff;color:#92400e;border:none;border-radius:6px;padding:6px 12px;font-weight:900;font-size:14px;min-height:36px;white-space:nowrap;';
+      b.style.cssText = 'background:#fff;color:#92400e;border:none;border-radius:6px;padding:6px 12px;font-weight:900;font-size:14px;min-height:44px;white-space:nowrap;flex:none;';
       b.addEventListener('click', opts.onAction);
       el.appendChild(b);
     }
-    if (opts.closable) {
+    if (opts.closable !== false) { // 帯は必ず✕で閉じられる
       const x = document.createElement('button');
       x.type = 'button';
       x.textContent = '✕';
       x.setAttribute('aria-label', '閉じる');
-      x.style.cssText = 'background:transparent;color:#fff;border:none;font-size:18px;min-width:44px;min-height:44px;';
+      x.style.cssText = 'background:transparent;color:#fff;border:none;font-size:18px;min-width:44px;min-height:44px;flex:none;';
       x.addEventListener('click', () => el.remove());
       el.appendChild(x);
     }
@@ -501,7 +503,7 @@
   }
   function showStaffLoginBand() {
     showBand('kawabata-login-band', 'ログインが必要です', {
-      actionLabel: 'ログイン',
+      actionLabel: 'ログイン', closable: true,
       onAction: () => { staffLoginDeferred = false; showStaffLoginModal(''); }
     });
   }
