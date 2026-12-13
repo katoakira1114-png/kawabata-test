@@ -3,10 +3,10 @@
   川畑水産 システムファイル
   @file request.html
   @title 生体リクエスト・受注採集要望フォーム
-  @version 2.7.0
-  @lastModified 2026-12-11 15:00:00 JST
+  @version 2.8.0
+  @lastModified 2026-12-13 12:00:00 JST
   @modifiedBy Claude
-  @note v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
+  @note v2.8.0: 品目は数量(数字・＋−)と単位(匹/個/ペア/株)で送信(items[{category,species,qty,unit,size,budget}]) / clientRequestId で二重送信を防止 / 入力の下書きを sessionStorage に保存 / 送信後は自動でLINEへ移動せず受付番号を大きく表示(任意でLINEに控えを送る) / LINE表示名バッジをフォーム先頭へ / getMyProfile は silentAuth / 入力欄16px・文字12px以上・コントラスト改善。 v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>生体リクエスト・受注採集要望フォーム - 川畑水産（観賞魚）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js"></script>
+  <script src="assets/common.js?v=2.8.0"></script>
   <style>
     :root {
       --primary-color: #005bac;
@@ -25,7 +25,7 @@
       --text-color: #333333;
       --border-color: #d0d7de;
       --danger-color: #d81b60;
-      --success-color: #27ae60;
+      --success-color: #15803d;
       --accent-color: #0284c7;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
@@ -34,11 +34,12 @@
     /* ヘッダー共通デザイン */
     .sticky-header-container { position: sticky; top: 0; z-index: 100; background-color: var(--bg-color); box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
     header { background-color: var(--card-bg); text-align: center; padding: 10px 15px; border-bottom: 1px solid #e0e0e0; }
-    .header-title-box { display: flex; align-items: center; justify-content: space-between; max-width: 650px; margin: 0 auto; }
+    .header-title-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 650px; margin: 0 auto; }
+    .header-title-box .header-title { flex: 1; text-align: center; }
     .header-title { font-size: 1.05rem; font-weight: bold; color: var(--text-color); }
     .nav-link-btn { font-size: 0.8rem; padding: 5px 12px; background: #eef5fc; color: var(--primary-color); border-radius: 20px; text-decoration: none; font-weight: bold; border: 1px solid #bce1ff; display: inline-flex; align-items: center; gap: 4px; }
     .nav-link-btn:hover { background: #ddecfa; }
-    .user-badge { font-size: 0.75rem; color: #008000; margin-top: 3px; font-weight: bold; background: #eef9ee; padding: 2px 8px; border-radius: 10px; display: inline-block; }
+    .user-badge { font-size: 0.8rem; color: #006400; margin-top: 3px; font-weight: bold; background: #eef9ee; padding: 2px 8px; border-radius: 10px; display: inline-block; }
 
     /* コンテナ */
     .container { max-width: 650px; margin: 15px auto; padding: 0 12px; }
@@ -89,15 +90,15 @@
     .form-group { margin-bottom: 14px; }
     .form-group label { display: block; font-size: 0.85rem; font-weight: bold; margin-bottom: 5px; color: #333; }
     .required-tag { color: var(--danger-color); font-size: 0.75rem; font-weight: bold; margin-left: 4px; }
-    .optional-tag { color: #888; font-size: 0.75rem; font-weight: normal; margin-left: 4px; }
-    .form-help { font-size: 0.75rem; color: #666; margin-top: 4px; line-height: 1.4; }
+    .optional-tag { color: #555; font-size: 0.75rem; font-weight: normal; margin-left: 4px; }
+    .form-help { font-size: 0.75rem; color: #555; margin-top: 4px; line-height: 1.4; }
 
     .form-input, .form-select, .form-textarea {
       width: 100%;
       padding: 9px 11px;
       border: 1px solid var(--border-color);
       border-radius: 6px;
-      font-size: 0.9rem;
+      font-size: 16px;
       background: #fff;
       transition: border-color 0.15s ease;
     }
@@ -210,12 +211,24 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      box-shadow: 0 3px 8px rgba(39, 174, 96, 0.3);
+      box-shadow: 0 3px 8px rgba(21, 128, 61, 0.3);
       transition: background-color 0.2s, transform 0.1s;
     }
-    .submit-btn:hover { background-color: #219653; }
+    .submit-btn:hover { background-color: #166534; }
     .submit-btn:active { transform: scale(0.99); }
     .submit-btn:disabled { background-color: #bdc3c7; cursor: not-allowed; box-shadow: none; }
+
+    /* 品目の入力レイアウト(幅480px未満: 生体名は全幅、数量+単位で1行、サイズ+予算で1行) */
+    .item-row { display: grid; gap: 8px; margin-bottom: 8px; }
+    .item-row.r-cat { grid-template-columns: 1fr 1fr; }
+    .item-row.r-qty { grid-template-columns: 1.4fr 1fr; align-items: end; }
+    .item-row.r-sub { grid-template-columns: 1fr 1fr; }
+    @media (max-width: 479px) { .item-row.r-cat { grid-template-columns: 1fr; } }
+    .item-label { font-size: 0.85rem; font-weight: bold; display: block; margin-bottom: 3px; }
+    .qty-stepper { display: flex; align-items: stretch; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; background: #fff; }
+    .qty-stepper button { width: 44px; min-height: 44px; border: none; background: #eef2f6; font-size: 1.3rem; font-weight: bold; cursor: pointer; flex: none; }
+    .qty-stepper input { flex: 1; min-width: 0; width: 100%; border: none; text-align: center; font-size: 16px; font-weight: bold; padding: 8px 2px; }
+    .form-input, .form-select { min-height: 44px; }
 
     /* サンクス画面 */
     .thanks-card {
@@ -255,26 +268,23 @@
   <div class="loading-overlay" id="loading-overlay">
     <div class="spinner"></div>
     <div style="font-weight:bold; color:#333; font-size:1rem;" id="loading-message">リクエスト送信中...</div>
-    <div style="font-size: 0.78rem; color:#888; margin-top: 4px;">画面を閉じずにお待ちください</div>
+    <div style="font-size: 0.78rem; color: #555; margin-top: 4px;">画面を閉じずにお待ちください</div>
   </div>
 
   <div class="sticky-header-container">
     <header>
       <div class="header-title-box">
-        <a href="index.html" class="nav-link-btn">← 販売一覧へ戻る</a>
+        <a href="index.html" class="nav-link-btn" style="padding:10px 14px; border-radius:22px; white-space:nowrap;">← 戻る</a>
         <div class="header-title">生体リクエスト・採集要望</div>
-        <div style="width: 80px; text-align: right;">
-          <span class="user-badge" id="user-badge" style="display:none;"></span>
-        </div>
       </div>
     </header>
   </div>
 
   <div class="container">
     <!-- 趣旨メッセージバナー -->
-    <div class="concept-card">
+    <div class="concept-card" id="concept-card">
       <div class="concept-badge">🌿 川畑水産（観賞魚）の取り組み</div>
-      <h1 class="concept-title">「命のロス」を防ぎ、最高のコンディションでお届けする受注採集</h1>
+      <h1 class="concept-title">「命のロス」を防ぎ、できるだけ良い状態でお届けします（受注採集）</h1>
       <p class="concept-desc">
         過剰ストックによる生体への負担やロスを最小限に抑え、海から揚がったばかりの元気で新鮮な生体をお手元に届けるため、当店では個別リクエストによる<strong>「受注採集・状態確認」</strong>を承っております。<br>
         「この魚やサンゴを探してほしい」「お店・ご自宅の水槽に合わせたサイズを採ってほしい」など、複数種類のご要望もまとめてお気軽にお寄せください。
@@ -282,35 +292,35 @@
     </div>
 
     <!-- サンクス画面（送信成功時に表示） -->
-    <div class="thanks-card" id="thanks-card">
+    <div class="thanks-card" id="thanks-card" role="status">
       <div class="thanks-icon">🎣✨</div>
-      <h2 class="thanks-title">リクエストを受け付けました！</h2>
+      <h2 class="thanks-title">リクエストを受け付けました</h2>
+      <div style="font-size:0.85rem; color:#555;">受付番号</div>
+      <div id="res-req-id" style="font-size:1.5rem; font-weight:bold; color:var(--primary-color); word-break:break-all; margin:2px 0 14px;">-</div>
       <div class="thanks-desc" id="thanks-details">
-        <strong>受付番号:</strong> <span id="res-req-id" style="color:var(--primary-color); font-weight:bold;">-</span><br><br>
-        採集リクエストを正常に送信いたしました。<br>
-        当店の採集員が天候・海況を確認の上、採集の可否および状態確認が完了次第、LINEまたはお電話・メールにてご案内申し上げます。<br>
-        ※LINE公式アカウントにも受付控えを送信いたしましたのでご確認ください。
+        <strong>受付番号を控えてください。</strong>ご連絡はお電話・メール・LINE のいずれかで差し上げます。<br><br>
+        当店の採集員が天候・海況を確認の上、採集の可否および状態確認が完了次第ご案内いたします。
       </div>
       <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
-        <button type="button" class="submit-btn" style="background:var(--primary-color); width:auto; padding:10px 24px; font-size:0.95rem;" onclick="resetForm()">新しいリクエストを送る</button>
-        <a href="index.html" class="nav-link-btn" style="padding:10px 20px; font-size:0.95rem; border-radius:8px;">通常の商品一覧を見る</a>
+        <button type="button" class="submit-btn" style="background:#0e7490; width:100%; padding:12px 24px; font-size:0.95rem;" onclick="sendReceiptToLine()">💬 LINE にも控えを送る（任意）</button>
+        <button type="button" class="submit-btn" style="background:var(--primary-color); width:auto; padding:12px 24px; font-size:0.95rem;" onclick="resetForm()">新しいリクエストを送る</button>
+        <a href="index.html" class="nav-link-btn" style="padding:12px 20px; font-size:0.95rem; border-radius:8px;">通常の商品一覧を見る</a>
       </div>
     </div>
 
     <!-- 入力フォーム -->
     <form id="request-form" onsubmit="submitRequest(event)">
+      <div style="margin-bottom:10px;"><span class="user-badge" id="user-badge" style="display:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom;"></span></div>
       <!-- 1. お客様情報（顧客マスタ自動補完） -->
       <div class="form-card">
         <div class="section-title">
           <span>👤 1. お客様・お届け先情報</span>
-          <span style="font-size:0.75rem; font-weight:normal; color:#666;">※既存顧客は自動補完</span>
         </div>
 
         <div class="form-group">
           <label for="req-phone">電話番号<span class="required-tag">*必須</span></label>
-          <input type="tel" id="req-phone" class="form-input" required placeholder="例: 090-1234-5678" onblur="handlePhoneLookup()">
+          <input type="tel" id="req-phone" class="form-input" required placeholder="例: 090-1234-5678">
           <div id="phone-lookup-status" class="lookup-status"></div>
-          <div class="form-help">電話番号を入力すると、登録済みのお客様情報が自動入力されます。</div>
         </div>
 
         <div class="form-group">
@@ -443,9 +453,11 @@
       const container = document.getElementById('specimen-list-container');
 
       const safeSpecies = escapeHtml(defaultValues.species || '');
-      const safeQuantity = escapeHtml(defaultValues.quantity || '1匹');
+      const safeQty = escapeHtml(String(defaultValues.qty !== undefined && defaultValues.qty !== '' ? defaultValues.qty : 1));
       const safeSize = escapeHtml(defaultValues.size || '');
       const safeBudget = escapeHtml(defaultValues.budget || '');
+      const unit = ['匹', '個', 'ペア', '株'].includes(defaultValues.unit) ? defaultValues.unit : '匹';
+      const cats = ['海水魚', 'ソフトコーラル', 'ハードコーラル', 'クリーナー・無脊椎', 'その他'];
 
       const block = document.createElement('div');
       block.className = 'specimen-item-block';
@@ -454,46 +466,70 @@
       block.innerHTML = `
         <div class="item-block-header">
           <div class="item-block-num">#${currentIdx} 生体リクエスト</div>
-          <button type="button" class="item-delete-btn" onclick="removeSpecimenItem(${currentIdx})">
+          <button type="button" class="item-delete-btn" style="min-height:44px; padding:3px 12px;" onclick="removeSpecimenItem(${currentIdx})">
             🗑️ 削除
           </button>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+        <div class="item-row r-cat">
           <div>
-            <label style="font-size:0.8rem; font-weight:bold; display:block; margin-bottom:3px;">カテゴリ<span class="required-tag">*</span></label>
-            <select class="form-select item-category" style="padding:7px;" required>
-              <option value="海水魚" ${defaultValues.category === '海水魚' ? 'selected' : ''}>海水魚</option>
-              <option value="ソフトコーラル" ${defaultValues.category === 'ソフトコーラル' ? 'selected' : ''}>ソフトコーラル</option>
-              <option value="ハードコーラル" ${defaultValues.category === 'ハードコーラル' ? 'selected' : ''}>ハードコーラル</option>
-              <option value="クリーナー・無脊椎" ${defaultValues.category === 'クリーナー・無脊椎' ? 'selected' : ''}>クリーナー・無脊椎</option>
-              <option value="その他" ${defaultValues.category === 'その他' ? 'selected' : ''}>その他</option>
+            <label class="item-label">カテゴリ<span class="required-tag">*</span></label>
+            <select class="form-select item-category" required>
+              ${cats.map(c => `<option value="${c}" ${defaultValues.category === c ? 'selected' : ''}>${c}</option>`).join('')}
             </select>
           </div>
           <div>
-            <label style="font-size:0.8rem; font-weight:bold; display:block; margin-bottom:3px;">希望種・生体名<span class="required-tag">*</span></label>
-            <input type="text" class="form-input item-species" style="padding:7px;" required placeholder="例: ハタタテハゼ、ツツウミヅタ" value="${safeSpecies}">
+            <label class="item-label">希望種・生体名<span class="required-tag">*</span></label>
+            <input type="text" class="form-input item-species" required placeholder="例: ハタタテハゼ、ツツウミヅタ" value="${safeSpecies}">
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+        <div class="item-row r-qty">
           <div>
-            <label style="font-size:0.8rem; font-weight:bold; display:block; margin-bottom:3px;">数量<span class="required-tag">*</span></label>
-            <input type="text" class="form-input item-quantity" style="padding:7px;" required placeholder="例: 1匹、2個" value="${safeQuantity}">
+            <label class="item-label">数量<span class="required-tag">*</span></label>
+            <div class="qty-stepper">
+              <button type="button" class="qty-minus" aria-label="数量を減らす">−</button>
+              <input type="text" class="item-qty" inputmode="numeric" pattern="[0-9]*" aria-label="数量" value="${safeQty}">
+              <button type="button" class="qty-plus" aria-label="数量を増やす">＋</button>
+            </div>
           </div>
           <div>
-            <label style="font-size:0.8rem; font-weight:bold; display:block; margin-bottom:3px;">希望サイズ感</label>
-            <input type="text" class="form-input item-size" style="padding:7px;" placeholder="例: 5〜7cm前後、S" value="${safeSize}">
+            <label class="item-label">単位</label>
+            <select class="form-select item-unit" aria-label="単位">
+              ${['匹', '個', 'ペア', '株'].map(u => `<option value="${u}" ${u === unit ? 'selected' : ''}>${u}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="item-row r-sub" style="margin-bottom:0;">
+          <div>
+            <label class="item-label">希望サイズ感</label>
+            <input type="text" class="form-input item-size" placeholder="例: 5〜7cm前後、S" value="${safeSize}">
           </div>
           <div>
-            <label style="font-size:0.8rem; font-weight:bold; display:block; margin-bottom:3px;">1個あたりの目安予算</label>
-            <input type="text" class="form-input item-budget" style="padding:7px;" placeholder="例: 3,000円以内" value="${safeBudget}">
+            <label class="item-label">1個あたりの目安予算</label>
+            <input type="text" class="form-input item-budget" placeholder="例: 3,000円以内" value="${safeBudget}">
           </div>
         </div>
       `;
 
+      // 数量: 全角数字も受け、1〜999 に丸める
+      const qtyInput = block.querySelector('.item-qty');
+      const setQty = (v) => { qtyInput.value = String(normalizeQty(v)); saveDraft(); };
+      block.querySelector('.qty-minus').addEventListener('click', () => setQty(normalizeQty(qtyInput.value) - 1));
+      block.querySelector('.qty-plus').addEventListener('click', () => setQty(normalizeQty(qtyInput.value) + 1));
+      qtyInput.addEventListener('focus', () => { try { qtyInput.select(); } catch (e) {} });
+      qtyInput.addEventListener('change', () => setQty(qtyInput.value));
+
       container.appendChild(block);
       updateItemNumbers();
+    }
+
+    function normalizeQty(v) {
+      const half = String(v).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, '');
+      let n = half === '' ? 1 : parseInt(half, 10);
+      if (!isFinite(n) || n < 1) n = 1;
+      return Math.min(999, n);
     }
 
     // 生体入力ブロックの削除
@@ -508,6 +544,7 @@
       if (target) {
         container.removeChild(target);
         updateItemNumbers();
+        saveDraft();
       }
     }
 
@@ -521,23 +558,72 @@
       }
     }
 
+    // ---- 入力の下書き(sessionStorage)。送信が成功したら消す ----
+    const DRAFT_KEY = 'kawabata_request_draft_v1';
+    const FIELD_IDS = ['req-phone', 'req-name', 'req-prefecture', 'req-email', 'req-deadline', 'req-total-budget', 'req-notes'];
+    const dirtyFields = new Set();   // 利用者が入力した(または下書きから戻した)欄は、顧客マスタの値で上書きしない
+    let currentRequestId = null;     // 二重送信防止ID(送信中の再送も同じID)
+    let currentRequestSig = '';
+
+    function collectItems() {
+      const blocks = document.getElementById('specimen-list-container').getElementsByClassName('specimen-item-block');
+      const list = [];
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        list.push({
+          category: b.querySelector('.item-category').value,
+          species: b.querySelector('.item-species').value.trim(),
+          qty: normalizeQty(b.querySelector('.item-qty').value),
+          unit: b.querySelector('.item-unit').value,
+          size: b.querySelector('.item-size').value.trim(),
+          budget: b.querySelector('.item-budget').value.trim()
+        });
+      }
+      return list;
+    }
+
+    function saveDraft() {
+      try {
+        const d = { fields: {}, items: collectItems(), reqId: currentRequestId, reqSig: currentRequestSig };
+        FIELD_IDS.forEach(id => { d.fields[id] = document.getElementById(id).value; });
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+      } catch (e) {}
+    }
+    function clearDraft() { try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) {} }
+
+    // 下書きがあれば復元する。復元したら true
+    function restoreDraft() {
+      try {
+        const raw = sessionStorage.getItem(DRAFT_KEY);
+        if (!raw) return false;
+        const d = JSON.parse(raw);
+        if (!d || !Array.isArray(d.items) || d.items.length === 0) return false;
+        document.getElementById('specimen-list-container').innerHTML = '';
+        specimenCount = 0;
+        d.items.forEach(it => addSpecimenItem(it));
+        Object.keys(d.fields || {}).forEach(id => {
+          const el = document.getElementById(id);
+          if (el && d.fields[id] !== '') { el.value = d.fields[id]; dirtyFields.add(id); }
+        });
+        currentRequestId = d.reqId || null;
+        currentRequestSig = d.reqSig || '';
+        return true;
+      } catch (e) { return false; }
+    }
+
     // 顧客マスタから本人の登録情報を安全に自動補完（認証トークン連動）
     async function syncCustomerProfile() {
       const statusEl = document.getElementById('phone-lookup-status');
       try {
-        const res = await Kawabata.getMyProfile();
+        // 認証切れの案内は出さない(自動入力は無くても送信できる)
+        const res = await Kawabata.getMyProfile({ silentAuth: true });
         if (res && res.isRegistered && res.customer) {
           const c = res.customer;
-          // ログイン済みは顧客マスタ(本人)の値を優先して入力(localStorageの前回値より優先)
-          if (c.name) {
-            document.getElementById('req-name').value = c.name;
-          }
-          if (c.phone) {
-            document.getElementById('req-phone').value = c.phone;
-          }
-          if (c.prefecture) {
-            document.getElementById('req-prefecture').value = c.prefecture;
-          }
+          // ログイン済みは顧客マスタ(本人)の値を優先。ただし利用者が入力した欄は上書きしない
+          const fill = (id, v) => { if (v && !dirtyFields.has(id)) document.getElementById(id).value = v; };
+          fill('req-name', c.name);
+          fill('req-phone', c.phone);
+          fill('req-prefecture', c.prefecture);
           if (statusEl) {
             statusEl.className = 'lookup-status success';
             statusEl.innerText = `✨ 登録済み顧客情報（${c.name} 様）を自動反映しました`;
@@ -551,22 +637,26 @@
 
     // 初期化処理
     window.addEventListener('DOMContentLoaded', async () => {
-      // 最初の生体入力ブロックを1つ生成
-      addSpecimenItem();
+      // 前回の入力(下書き)があれば戻す。無ければ最初の生体入力ブロックを1つ生成
+      const restored = restoreDraft();
+      if (!restored) addSpecimenItem();
 
-      // ローカルストレージからの既存入力補助
+      // ローカルストレージからの既存入力補助(下書きで入力済みの欄は触らない)
       try {
         const savedPhone = localStorage.getItem('kawabata_phone') || "";
         const savedName = localStorage.getItem('kawabata_cust_name') || "";
-        if (savedPhone) document.getElementById('req-phone').value = savedPhone;
-        if (savedName) document.getElementById('req-name').value = savedName;
+        if (savedPhone && !document.getElementById('req-phone').value) document.getElementById('req-phone').value = savedPhone;
+        if (savedName && !document.getElementById('req-name').value) document.getElementById('req-name').value = savedName;
       } catch (e) {}
+
+      // 入力のたびに下書きを保存
+      const form = document.getElementById('request-form');
+      form.addEventListener('input', (e) => { if (e.target && e.target.id) dirtyFields.add(e.target.id); saveDraft(); });
+      form.addEventListener('change', saveDraft);
 
       // LIFF初期化 (LIFF ID未設定のテスト環境ではスキップ)
       if (!LIFF_ID) {
         Kawabata.debugLog('テスト用LIFF未設定のためLIFF初期化をスキップ');
-        const hint0 = document.getElementById('uid-hint');
-        if (hint0) hint0.innerText = 'テスト用LIFF未設定';
         return;
       }
       try {
@@ -594,6 +684,7 @@
 
     // フォーム送信処理
     let isSubmittingRequest = false; // 二重タップ防止
+    let lastReceipt = null;          // 完了後に「LINEにも控えを送る」で使う文面
     async function submitRequest(event) {
       event.preventDefault();
       if (isSubmittingRequest) return;
@@ -604,30 +695,12 @@
         return;
       }
 
-      // 各生体ブロックの取得
-      const container = document.getElementById('specimen-list-container');
-      const blocks = container.getElementsByClassName('specimen-item-block');
-      const items = [];
-
-      for (let i = 0; i < blocks.length; i++) {
-        const cat = blocks[i].querySelector('.item-category').value;
-        const species = blocks[i].querySelector('.item-species').value.trim();
-        const quantity = blocks[i].querySelector('.item-quantity').value.trim();
-        const size = blocks[i].querySelector('.item-size').value.trim();
-        const budget = blocks[i].querySelector('.item-budget').value.trim();
-
-        if (!species || !quantity) {
-          alert(`生体 #${i + 1} の生体名と数量を入力してください。`);
+      const items = collectItems();
+      for (let i = 0; i < items.length; i++) {
+        if (!items[i].species) {
+          alert(`生体 #${i + 1} の生体名を入力してください。`);
           return;
         }
-
-        items.push({
-          category: cat,
-          species: species,
-          quantity: quantity,
-          size: size,
-          budget: budget
-        });
       }
 
       const name = document.getElementById('req-name').value.trim();
@@ -649,8 +722,17 @@
         localStorage.setItem('kawabata_cust_name', name);
       } catch (e) {}
 
+      // 二重送信防止ID: 内容が同じ間は同じID(送信中・失敗後の再送でも)。内容を変えたら新しいID
+      const sig = JSON.stringify([items, deadline, totalBudget, notes, name, phone, prefecture, email]);
+      if (!currentRequestId || sig !== currentRequestSig) {
+        currentRequestId = Kawabata.newClientId();
+        currentRequestSig = sig;
+      }
+      saveDraft();
+
       const payload = {
         action: "request",
+        clientRequestId: currentRequestId,
         items: items,
         deadline: deadline,
         totalBudget: totalBudget,
@@ -673,55 +755,41 @@
         const result = await Kawabata.submitSpecimenRequest(payload);
 
         if (result && result.status === "success") {
-          // 成功画面への切り替え（フォールバック表示用）
+          const reqId = result.requestId || '受付完了';
+
+          // 成功したので下書き・送信IDを消し、受付番号を大きく表示する。自動でLINEへは移動しない
+          clearDraft();
+          currentRequestId = null;
+          currentRequestSig = '';
           document.getElementById('request-form').style.display = 'none';
-          document.getElementById('res-req-id').innerText = result.requestId || "受付完了";
+          document.getElementById('concept-card').style.display = 'none';
+          document.getElementById('res-req-id').innerText = reqId;
           document.getElementById('thanks-card').style.display = 'block';
           window.scrollTo({ top: 0, behavior: 'smooth' });
 
-          // 注文フォーム(index.html)と同一のLINE送信メッセージ生成
-          const reqId = result.requestId || 'REQ-受付完了';
+          // 任意の「LINEにも控えを送る」用の文面(LINEユーザーIDは入れない)
           const specimenDetailText = items.map((it, idx) => {
-            let line = `[${idx + 1}] ${it.species} (${it.category}) × ${it.quantity}`;
+            let line = `[${idx + 1}] ${it.species} (${it.category}) × ${it.qty}${it.unit}`;
             if (it.size) line += ` / サイズ: ${it.size}`;
             if (it.budget) line += ` / 予算目安: ${it.budget}`;
             return line;
           }).join('\n');
-
-          const msgText = `🌊【生体リクエスト・採集要望】\n` +
+          lastReceipt = `🌊【生体リクエスト・採集要望】\n` +
             `受付番号: ${reqId}\n` +
             `お名前: ${name} 様\n` +
-            `お電話: ${phone}\n` +
             `お届け先: ${prefecture}\n` +
-            (email ? `メール: ${email}\n` : '') +
             `-------------------\n` +
             `【ご希望の生体】\n` +
             `${specimenDetailText}\n` +
             `-------------------\n` +
             `納期目安: ${deadline}\n` +
             (totalBudget ? `目安総予算: ${totalBudget}\n` : '') +
-            (notes ? `飼育環境・備考:\n${notes}\n` : '') +
             `-------------------\n` +
-            `※上記内容で採集リクエストを送信しました。`;
-
-          // 注文フォーム(index.html)と完全に同一のLINE送信フロー（LIFF内送信用 / 外部ブラウザ用URLスキーム）
-          if (typeof liff !== 'undefined' && liff.isInClient && liff.isInClient()) {
-            try {
-              await liff.sendMessages([{ type: 'text', text: msgText }]);
-              alert('リクエストが完了しました！公式LINEに控えが送信されました。');
-              liff.closeWindow();
-              return;
-            } catch (e) {
-              console.warn("liff.sendMessages error:", e);
-            }
-          }
-
-          alert('リクエストが完了しました！\n(LINEアプリが入っている場合は、この後メッセージ画面が立ち上がります)');
-          window.location.href = `https://line.me/R/oaMessage/@721pyqfn/?${encodeURIComponent(msgText)}`;
+            `※受付番号の控えとして送ります。`;
         } else {
           // RATE_LIMITED 等: サーバーの message を表示。入力内容は残したままボタンを戻す(finally)
           if (result && (result.code === 'AUTH_REQUIRED' || result.code === 'SESSION_EXPIRED')) {
-            alert('LINEの認証が切れました。もう一度開き直してください');
+            // 再ログイン(または閉じて開き直し)の案内は common.js が表示する。入力内容は下書きに残っている
           } else {
             alert((result && result.message) || '送信に失敗しました。時間をおいてもう一度お試しください。');
           }
@@ -730,7 +798,7 @@
         if (err.name === 'AbortError') {
           alert('通信がタイムアウトしました。電波の良い環境で再度お試しください。');
         } else {
-          alert('送信中にエラーが発生しました: ' + err.message);
+          alert('送信中にエラーが発生しました。電波の良い場所で、もう一度送信してください（入力内容は残っています）。');
         }
       } finally {
         overlay.classList.remove('active');
@@ -739,13 +807,24 @@
       }
     }
 
+    // 任意: 公式LINEに受付の控えを送る(利用者が押したときだけ)
+    function sendReceiptToLine() {
+      if (!lastReceipt) return;
+      window.location.href = `https://line.me/R/oaMessage/${Kawabata.Config.OFFICIAL_LINE_ID}/?${encodeURIComponent(lastReceipt)}`;
+    }
+
     // フォームリセット
     function resetForm() {
       document.getElementById('request-form').reset();
       document.getElementById('specimen-list-container').innerHTML = '';
       specimenCount = 0;
+      dirtyFields.clear();
+      currentRequestId = null;
+      currentRequestSig = '';
+      clearDraft();
       addSpecimenItem();
       document.getElementById('request-form').style.display = 'block';
+      document.getElementById('concept-card').style.display = 'block';
       document.getElementById('thanks-card').style.display = 'none';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }

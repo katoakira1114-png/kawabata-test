@@ -3,20 +3,20 @@
   川畑水産 システムファイル
   @file picking.html
   @title 出荷ピッキング管理コンソール（社内専用）
-  @version 2.7.0
-  @lastModified 2026-12-11 15:00:00 JST
+  @version 2.8.0
+  @lastModified 2026-12-13 15:00:00 JST
   @modifiedBy Claude
-  @note v2.7.0: 出荷トグルを楽観的UI+元に戻す(notify:false)化、一覧をlocalStorageにキャッシュして即表示(SWR)、addOrderItem二重送信防止と在庫不足warning表示、スタッフ名/ログアウト表示、initStaffAuth二重呼び出し対策、innerHTML内のonclick文字列埋め込みをdata属性+イベント委譲へ置換しescape漏れ(PDF URL許可リスト/tel/数値)を修正。 旧: addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
+  @note v2.8.0: 発送LINEボタン削除、出荷は notify:false で先に送り10秒の取り消し猶予後に sendShipNotice(通知結果の表示・通知未達の印)、未チェック確認、スマホ幅のヘッダー/フィルター/追加モーダルの崩れ修正、古い一覧では出荷不可、チェックの保存キーに日付・必要数・行番号、裏画面では自動更新停止、本番シートへのリンク削除、タップ領域44px・文字12px・入力16px・コントラスト、clientItemId送信、拡大禁止の解除。 旧 v2.7.0: 出荷トグルを楽観的UI+元に戻す(notify:false)化、一覧をlocalStorageにキャッシュして即表示(SWR)、addOrderItem二重送信防止と在庫不足warning表示、スタッフ名/ログアウト表示、initStaffAuth二重呼び出し対策、innerHTML内のonclick文字列埋め込みをdata属性+イベント委譲へ置換しescape漏れ(PDF URL許可リスト/tel/数値)を修正。 旧: addOrderItemに商品IDを送信 (サーバーはIDで在庫照合、手入力品は在庫を変更しない)
   =============================================================================
 -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>川畑水産 社内専用 ピッキング管理システム</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js"></script>
+  <script src="assets/common.js?v=2.8.0"></script>
   <style>
     :root {
       --primary: #005bac;
@@ -24,11 +24,11 @@
       --bg: #f1f5f9;
       --card-bg: #ffffff;
       --text: #0f172a;
-      --text-muted: #64748b;
+      --text-muted: #475569;
       --border: #e2e8f0;
-      --success: #16a34a;
+      --success: #15803d;
       --success-bg: #dcfce7;
-      --warning: #d97706;
+      --warning: #92400e;
       --warning-bg: #fef3c7;
       --danger: #dc2626;
       --danger-bg: #fee2e2;
@@ -39,33 +39,38 @@
 
     /* ヘッダー */
     header {
-      position: sticky; top: 0; z-index: 100;
+      position: static;
       background-color: var(--primary);
       color: #fff;
       padding: 10px 14px;
       box-shadow: 0 2px 8px rgba(0, 91, 172, 0.25);
     }
-    .header-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .header-title { font-size: 1.02rem; font-weight: bold; display: flex; align-items: center; gap: 6px; }
+    .header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; margin-bottom: 6px; }
+    .header-title { font-size: 1.02rem; font-weight: bold; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
     .admin-badge {
-      font-size: 0.68rem; background: #ea580c; color: #fff; padding: 2px 6px; border-radius: 4px; font-weight: bold;
+      font-size: 0.75rem; background: #c2410c; color: #fff; padding: 2px 6px; border-radius: 4px; font-weight: bold; white-space: nowrap;
     }
-    .header-actions { display: flex; align-items: center; gap: 6px; }
+    .header-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .staff-row { flex: 1 1 100%; order: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem; color: #fff; white-space: nowrap; }
+    #staff-name { overflow: hidden; text-overflow: ellipsis; }
+    .btn-logout { background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.3); border-radius: 6px; padding: 0 14px; min-height: 44px; font-size: 0.85rem; font-weight: bold; white-space: nowrap; cursor: pointer; }
     .btn-header {
       background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.3);
-      padding: 5px 9px; border-radius: 6px; font-size: 0.75rem; font-weight: bold; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 3px;
+      padding: 0 12px; min-height: 44px; border-radius: 6px; font-size: 0.85rem; font-weight: bold; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
     }
     .btn-header:active { background: rgba(255,255,255,0.35); }
     .refresh-btn.spinning .spin-icon { animation: rotate 1s linear infinite; }
     @keyframes rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
     /* ナビゲーションタブ */
+    .tabs-bar { position: sticky; top: 0; z-index: 100; background-color: var(--primary); padding: 4px 14px 10px; box-shadow: 0 2px 8px rgba(0, 91, 172, 0.25); }
+    header { padding-bottom: 2px; box-shadow: none; }
     .nav-tabs {
       display: flex; gap: 6px; background: rgba(0,0,0,0.15); padding: 4px; border-radius: 8px;
     }
     .tab-btn {
-      flex: 1; padding: 8px 10px; border: none; border-radius: 6px; font-size: 0.85rem; font-weight: bold;
+      flex: 1; padding: 6px 8px; min-height: 44px; border: none; border-radius: 6px; font-size: 0.85rem; font-weight: bold;
       color: rgba(255,255,255,0.85); background: transparent; cursor: pointer; text-align: center;
       transition: all 0.15s ease;
     }
@@ -74,13 +79,17 @@
     /* 検索 & フィルターバー */
     .filter-bar {
       background: #fff; border-bottom: 1px solid var(--border); padding: 8px 12px;
-      display: flex; gap: 8px; align-items: center; justify-content: space-between;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
     }
     .search-input {
-      flex: 1; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem;
+      flex: 1 1 150px; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 1rem;
     }
     .filter-select {
-      padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.82rem; background: #fff;
+      min-height: 44px; padding: 8px 8px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 1rem; background: #fff; max-width: 100%;
+    }
+    .btn-new-order {
+      flex: 1 1 100%; min-height: 48px; background: #0369a1; color: #fff; border: none; border-radius: 8px;
+      font-size: 1rem; font-weight: bold; cursor: pointer; white-space: nowrap;
     }
 
     /* メインコンテナ */
@@ -92,7 +101,7 @@
       display: flex; justify-content: space-around; text-align: center; border: 1px solid var(--border);
     }
     .stat-val { font-size: 1.3rem; font-weight: bold; color: var(--primary); }
-    .stat-label { font-size: 0.72rem; color: var(--text-muted); }
+    .stat-label { font-size: 0.75rem; color: var(--text-muted); }
 
     /* 注文別ピッキングカード */
     .order-card {
@@ -107,29 +116,36 @@
     }
     .order-card.shipped .order-card-header { background: #f1f5f9; }
     .order-cust-name { font-size: 1.05rem; font-weight: bold; color: #0f172a; }
-    .order-meta-info { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
+    .order-meta-info { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
     
     .status-badge {
-      display: inline-block; padding: 3px 8px; border-radius: 20px; font-size: 0.72rem; font-weight: bold;
+      display: inline-block; padding: 3px 8px; border-radius: 20px; font-size: 0.75rem; font-weight: bold; white-space: nowrap;
     }
     .status-badge.unshipped { background: var(--warning-bg); color: var(--warning); border: 1px solid #fde68a; }
     .status-badge.shipped { background: var(--success-bg); color: var(--success); border: 1px solid #bbf7d0; }
+    .status-badge.notice-failed { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin-top: 4px; }
+    .btn-resend-notice { background: #fff; color: #991b1b; border: 1px solid #991b1b; }
+    .order-badges { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; }
+    .notice-failed-box { background: #fee2e2; color: #7f1d1d; border: 1px solid #fca5a5; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.9rem; }
+    .nf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-top: 1px dashed #fca5a5; padding-top: 4px; margin-top: 4px; }
+    .btn-nf-done { min-height: 44px; padding: 0 14px; border: 1px solid #991b1b; background: #fff; color: #991b1b; border-radius: 6px; font-weight: bold; font-size: 0.9rem; cursor: pointer; }
+    .stale-banner { background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 0.85rem; font-weight: bold; }
 
     /* 受取不可日・備考アラート */
     .ng-alert {
       background: var(--danger-bg); border-left: 4px solid var(--danger); color: #991b1b;
-      padding: 6px 10px; font-size: 0.78rem; font-weight: bold; margin: 8px 12px 0 12px; border-radius: 4px;
+      padding: 6px 10px; font-size: 0.8rem; font-weight: bold; margin: 8px 12px 0 12px; border-radius: 4px;
     }
     .notes-alert {
       background: #f8fafc; border-left: 4px solid #64748b; color: #334155;
-      padding: 6px 10px; font-size: 0.75rem; margin: 6px 12px 0 12px; border-radius: 4px;
+      padding: 6px 10px; font-size: 0.8rem; margin: 6px 12px 0 12px; border-radius: 4px;
     }
 
     /* 商品チェックリスト */
     .order-items-list { padding: 8px 12px; }
     .item-row {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 9px 0; border-bottom: 1px dashed #e2e8f0; font-size: 0.92rem;
+      padding: 9px 0; min-height: 48px; border-bottom: 1px dashed #e2e8f0; font-size: 0.95rem;
       cursor: pointer; user-select: none;
     }
     .item-row:last-child { border-bottom: none; }
@@ -143,10 +159,10 @@
       background: var(--success); border-color: var(--success); color: #fff;
     }
     .item-row.checked .item-name {
-      text-decoration: line-through; color: #94a3b8;
+      text-decoration: line-through; color: #64748b;
     }
     .item-category-tag {
-      font-size: 0.68rem; background: #e2e8f0; color: #475569; padding: 2px 5px; border-radius: 4px; font-weight: bold;
+      font-size: 0.75rem; background: #e2e8f0; color: #334155; padding: 2px 5px; border-radius: 4px; font-weight: bold;
     }
     .item-name { font-weight: bold; }
     .item-qty-badge {
@@ -157,20 +173,20 @@
     /* カードアクションボタン群 */
     .order-actions {
       padding: 10px 12px; background: #fafafa; border-top: 1px solid #f1f5f9;
-      display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+      display: flex; gap: 14px 20px; flex-wrap: wrap; align-items: center; justify-content: space-between;
     }
     .btn-action {
-      padding: 7px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: bold; cursor: pointer;
-      text-decoration: none; display: inline-flex; align-items: center; gap: 4px; border: none;
+      padding: 0 14px; min-height: 44px; border-radius: 6px; font-size: 0.9rem; font-weight: bold; cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: none;
     }
     .btn-ship-toggle {
-      background: var(--success); color: #fff;
+      background: var(--success); color: #fff; min-height: 48px; min-width: 170px; margin-left: auto; font-size: 1rem;
     }
     .btn-ship-toggle.is-shipped {
-      background: #e2e8f0; color: #475569;
+      background: #e2e8f0; color: #334155; min-width: 140px; font-size: 0.9rem;
     }
+    .btn-ship-toggle:disabled { background: #cbd5e1; color: #475569; cursor: not-allowed; }
     .btn-pdf { background: #f0f7ff; color: var(--primary); border: 1px solid #bfdbfe; }
-    .btn-line { background: #06c755; color: #fff; }
 
     /* 合計ピッキング用スタイル */
     .category-section { margin-bottom: 14px; }
@@ -191,7 +207,7 @@
       text-decoration: line-through; color: #94a3b8;
     }
     .summary-item-name { font-size: 1rem; font-weight: bold; }
-    .summary-item-meta { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
+    .summary-item-meta { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
     .summary-qty-box {
       background: #eff6ff; color: var(--primary); border: 2px solid #bfdbfe;
       border-radius: 8px; padding: 6px 12px; font-size: 1.15rem; font-weight: bold; text-align: center;
@@ -204,14 +220,14 @@
     /* フッター */
     footer {
       position: fixed; bottom: 0; left: 0; right: 0; background: #fff;
-      border-top: 1px solid var(--border); padding: 8px 14px; font-size: 0.75rem;
-      text-align: center; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;
+      border-top: 1px solid var(--border); padding: 8px 14px; font-size: 0.8rem;
+      text-align: center; color: var(--text-muted); display: flex; justify-content: center; align-items: center; min-height: 36px;
     }
     /* 生体追加トリガーボタン */
     .btn-add-item-trigger {
-      width: 100%; margin-top: 10px; padding: 9px 12px;
+      width: 100%; margin-top: 10px; padding: 9px 12px; min-height: 48px;
       background: #f0f9ff; border: 1.5px dashed #0284c7; border-radius: 8px;
-      color: #0369a1; font-size: 0.85rem; font-weight: bold; cursor: pointer;
+      color: #0369a1; font-size: 0.9rem; font-weight: bold; cursor: pointer;
       display: flex; align-items: center; justify-content: center; gap: 6px;
       transition: all 0.15s ease;
     }
@@ -229,7 +245,7 @@
     }
     .modal-sheet {
       background: #fff; width: 100%; max-width: 500px;
-      border-radius: 18px 18px 0 0; max-height: 90vh;
+      border-radius: 18px 18px 0 0; max-height: 90vh; max-height: 90dvh; min-width: 0;
       display: flex; flex-direction: column; overflow: hidden;
       box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.2);
       animation: slideUp 0.2s ease-out;
@@ -247,18 +263,18 @@
       background: #f8fafc;
     }
     .modal-header-title { font-size: 1.05rem; font-weight: bold; color: var(--text); }
-    .modal-header-sub { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+    .modal-header-sub { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
     .modal-close-btn {
-      background: none; border: none; font-size: 1.4rem; color: #94a3b8;
-      cursor: pointer; padding: 4px 8px; line-height: 1; border-radius: 6px;
+      background: none; border: none; font-size: 1.4rem; color: #475569;
+      cursor: pointer; padding: 4px 8px; min-width: 44px; min-height: 44px; line-height: 1; border-radius: 6px;
     }
     .modal-body {
-      padding: 16px; overflow-y: auto; flex: 1;
+      padding: 16px; overflow-y: auto; flex: 1; min-width: 0;
       display: flex; flex-direction: column; gap: 14px;
     }
-    .input-label { font-size: 0.82rem; font-weight: bold; color: #334155; margin-bottom: 5px; display: block; }
+    .input-label { font-size: 0.85rem; font-weight: bold; color: #334155; margin-bottom: 5px; display: block; }
     .modal-search-input {
-      width: 100%; padding: 11px 13px; font-size: 0.95rem; border: 2px solid #0284c7;
+      width: 100%; min-height: 44px; padding: 11px 13px; font-size: 1rem; border: 2px solid #0284c7;
       border-radius: 8px; outline: none; background: #fff; box-sizing: border-box;
     }
     .modal-search-input:focus { box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15); }
@@ -267,23 +283,23 @@
       border-radius: 8px; background: #fff;
     }
     .suggest-item {
-      padding: 10px 12px; border-bottom: 1px solid #f1f5f9; cursor: pointer;
+      padding: 10px 12px; min-height: 48px; border-bottom: 1px solid #f1f5f9; cursor: pointer;
       display: flex; justify-content: space-between; align-items: center;
       transition: background 0.1s ease;
     }
     .suggest-item:active, .suggest-item:hover { background: #f0f9ff; }
     .suggest-item-name { font-size: 0.92rem; font-weight: bold; color: var(--text); }
     .suggest-item-badge {
-      display: inline-block; font-size: 0.7rem; padding: 2px 6px;
+      display: inline-block; font-size: 0.75rem; padding: 2px 6px;
       border-radius: 4px; background: #e0f2fe; color: #0369a1; font-weight: bold; margin-right: 4px;
     }
     .suggest-item-right { text-align: right; }
     .suggest-item-price { font-size: 0.9rem; font-weight: bold; color: var(--primary); }
-    .suggest-item-stock { font-size: 0.75rem; color: #64748b; }
+    .suggest-item-stock { font-size: 0.8rem; color: #475569; }
     .suggest-manual-item {
       padding: 12px 14px; background: #fffbeb; border-top: 2px dashed #f59e0b;
       cursor: pointer; display: flex; align-items: center; justify-content: space-between;
-      color: #b45309; font-weight: bold; font-size: 0.88rem;
+      color: #92400e; font-weight: bold; font-size: 0.9rem; min-height: 48px;
     }
     .suggest-manual-item:active { background: #fef3c7; }
 
@@ -296,34 +312,36 @@
       display: flex; justify-content: space-between; align-items: center;
     }
     .confirmed-badge {
-      font-size: 0.75rem; padding: 3px 8px; border-radius: 4px; font-weight: bold;
+      font-size: 0.8rem; padding: 3px 8px; border-radius: 4px; font-weight: bold;
     }
-    .confirmed-badge.master { background: #dcfce7; color: #15803d; }
-    .confirmed-badge.manual { background: #fef3c7; color: #b45309; }
+    .confirmed-badge.master { background: #dcfce7; color: #166534; }
+    .confirmed-badge.manual { background: #fef3c7; color: #92400e; }
     .btn-reselect {
-      font-size: 0.78rem; background: none; border: 1px solid #94a3b8;
-      border-radius: 4px; padding: 3px 8px; color: #475569; cursor: pointer;
+      font-size: 0.85rem; background: none; border: 1px solid #94a3b8;
+      border-radius: 6px; padding: 0 10px; min-height: 44px; color: #334155; cursor: pointer;
     }
     .qty-stepper {
-      display: flex; align-items: center; gap: 8px;
+      display: flex; align-items: center; gap: 8px; min-width: 0;
     }
+    .stepper-btn { flex: 0 0 44px; }
     .stepper-btn {
-      width: 44px; height: 44px; border: 1px solid var(--border); background: #fff;
+      width: 44px; height: 48px; border: 1px solid #94a3b8; background: #fff;
       border-radius: 8px; font-size: 1.3rem; font-weight: bold; cursor: pointer;
       display: flex; align-items: center; justify-content: center; color: var(--primary);
     }
     .stepper-btn:active { background: #f1f5f9; }
     .qty-input {
-      flex: 1; height: 44px; text-align: center; font-size: 1.25rem; font-weight: bold;
+      flex: 1 1 0; min-width: 0; width: 100%; height: 48px; text-align: center; font-size: 1.25rem; font-weight: bold;
       border: 1.5px solid var(--border); border-radius: 8px; outline: none;
     }
     .qty-input:focus { border-color: var(--primary); }
     .price-calc-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px;
     }
-    .calc-input-box { display: flex; flex-direction: column; }
+    .price-calc-grid input { width: 100%; min-width: 0; }
+    .calc-input-box { display: flex; flex-direction: column; min-width: 0; }
     .calc-input {
-      height: 42px; padding: 8px 10px; font-size: 1.05rem; font-weight: bold;
+      height: 48px; width: 100%; min-width: 0; padding: 8px 10px; font-size: 1.05rem; font-weight: bold;
       border: 1.5px solid var(--border); border-radius: 8px; outline: none; text-align: right; box-sizing: border-box;
     }
     .calc-input:focus { border-color: var(--primary); }
@@ -332,22 +350,23 @@
       display: flex; gap: 10px;
     }
     .btn-modal-cancel {
-      flex: 1; padding: 12px; border: 1px solid var(--border); background: #f8fafc;
-      border-radius: 8px; font-weight: bold; color: #64748b; cursor: pointer;
+      flex: 1; padding: 12px; min-height: 48px; border: 1px solid #94a3b8; background: #f8fafc;
+      border-radius: 8px; font-weight: bold; font-size: 1rem; color: #334155; cursor: pointer;
     }
     .btn-modal-submit {
-      flex: 2; padding: 12px; border: none; background: var(--primary);
+      flex: 2; padding: 12px; min-height: 48px; border: none; background: var(--primary);
       border-radius: 8px; font-weight: bold; color: #fff; font-size: 0.95rem; cursor: pointer;
       display: flex; align-items: center; justify-content: center; gap: 6px;
     }
     .btn-modal-submit:active { opacity: 0.9; }
-    .btn-modal-submit:disabled { background: #cbd5e1; cursor: not-allowed; }
+    .btn-modal-submit:disabled { background: #cbd5e1; color: #334155; cursor: not-allowed; }
+    .price-hint { font-size: 0.8rem; color: #92400e; margin-top: 4px; min-height: 1em; }
 
     /* トースト通知 */
     .toast-notice {
       position: fixed; bottom: 65px; left: 50%; transform: translateX(-50%);
       background: #1e293b; color: #fff; padding: 10px 18px; border-radius: 30px;
-      font-size: 0.85rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0,0,0,0.25);
+      font-size: 0.9rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0,0,0,0.25);
       z-index: 2000; display: none; align-items: center; gap: 6px; animation: fadeIn 0.2s ease;
     }
     @keyframes fadeIn { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
@@ -363,23 +382,24 @@
         <span class="admin-badge">社内専用</span>
       </div>
       <div class="header-actions">
-        <span id="staff-info" style="display:none; align-items:center; gap:4px; font-size:0.7rem; color:#fff; white-space:nowrap;">
-          <span id="staff-name"></span>
-          <button type="button" id="staff-logout-btn" style="background:rgba(255,255,255,0.2); color:#fff; border:none; border-radius:6px; padding:4px 8px; font-size:0.7rem;">ログアウト</button>
-        </span>
         <a href="stock.html" class="btn-header" style="text-decoration:none;">🐠 在庫管理</a>
-        <button class="btn-header refresh-btn" id="refresh-btn" onclick="fetchPickingData()">
+        <button type="button" class="btn-header refresh-btn" id="refresh-btn" onclick="fetchPickingData()">
           <span class="spin-icon">🔄</span>
           <span id="refresh-time-text">更新</span>
         </button>
       </div>
-    </div>
-    
-    <div class="nav-tabs">
-      <button class="tab-btn active" id="tab-orders" onclick="switchTab('orders')">📦 店舗・注文別 (<span id="unshipped-order-count">0</span>)</button>
-      <button class="tab-btn" id="tab-summary" onclick="switchTab('summary')">🐠 生体集約・合計 (<span id="total-specimen-count">0</span>)</button>
+      <div class="staff-row" id="staff-info" style="display:none;">
+        <span id="staff-name"></span>
+        <button type="button" class="btn-logout" id="staff-logout-btn">ログアウト</button>
+      </div>
     </div>
   </header>
+  <div class="tabs-bar">
+    <div class="nav-tabs">
+      <button type="button" class="tab-btn active" id="tab-orders" onclick="switchTab('orders')">📦 店舗・注文別 (<span id="unshipped-order-count">0</span>)</button>
+      <button type="button" class="tab-btn" id="tab-summary" onclick="switchTab('summary')">🐠 生体集約・合計 (<span id="total-specimen-count">0</span>)</button>
+    </div>
+  </div>
 
   <div class="filter-bar">
     <input type="text" class="search-input" id="search-input" placeholder="🔍 店舗名・生体名で検索..." oninput="handleSearch()">
@@ -388,10 +408,11 @@
       <option value="all">すべて表示</option>
       <option value="shipped">発送済のみ</option>
     </select>
-    <button type="button" class="btn-action" style="background:#0284c7; color:#fff; border:none; white-space:nowrap; padding:8px 12px; font-weight:bold; border-radius:6px;" onclick="openAddFishModal('NEW', '新規電話注文')">📞 新規注文</button>
+    <button type="button" class="btn-new-order" onclick="openAddFishModal('NEW', '新規電話注文')">📞 新規注文</button>
   </div>
 
   <div class="container">
+    <div class="stale-banner" id="stale-banner" style="display:none;"></div>
     <!-- 集計サマリー -->
     <div class="stats-card">
       <div>
@@ -437,7 +458,7 @@
           <div class="modal-header-title">🐠 生体を手動追加</div>
           <div class="modal-header-sub" id="modal-target-order-label">対象: 注文番号</div>
         </div>
-        <button class="modal-close-btn" onclick="closeAddFishModal()">✕</button>
+        <button type="button" class="modal-close-btn" onclick="closeAddFishModal()" aria-label="閉じる">✕</button>
       </div>
 
       <div class="modal-body">
@@ -473,7 +494,7 @@
             <!-- カテゴリ選択 -->
             <div>
               <label class="input-label" style="margin-bottom:3px;">カテゴリ</label>
-              <select id="confirmed-category-select" class="filter-select" style="width:100%; height:38px;">
+              <select id="confirmed-category-select" class="filter-select" style="width:100%;">
                 <option value="魚">魚</option>
                 <option value="シャコガイ">シャコガイ</option>
                 <option value="貝">貝</option>
@@ -495,7 +516,7 @@
                 <input type="number" id="confirmed-qty-input" class="qty-input" value="1" min="1" step="1" oninput="onQtyChanged()">
                 <button type="button" class="stepper-btn" onclick="stepQty(1)">＋</button>
               </div>
-              <div style="font-size:0.72rem; color:#64748b; margin-top:3px;">※ 在庫0以下でも追加可能です（電話営業・突発入荷に対応）</div>
+              <div style="font-size:0.8rem; color:#64748b; margin-top:3px;">※ 在庫0以下でも追加可能です（電話営業・突発入荷に対応）</div>
             </div>
 
             <!-- 単価・合計金額 -->
@@ -503,19 +524,20 @@
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
                 <label class="input-label" style="margin-bottom:0;">3. 単価 / 合計金額</label>
                 <label style="font-size:0.78rem; display:flex; align-items:center; gap:4px; cursor:pointer;">
-                  <input type="checkbox" id="confirmed-is-ask" onchange="onAskToggle()"> ASK (要問合せ)
+                  <input type="checkbox" id="confirmed-is-ask" onchange="onAskToggle()" style="width:22px;height:22px;"> ASK (要問合せ)
                 </label>
               </div>
               <div class="price-calc-grid" id="price-inputs-grid">
                 <div class="calc-input-box">
-                  <span style="font-size:0.72rem; color:#64748b; margin-bottom:2px;">1匹単価 (円)</span>
-                  <input type="number" id="confirmed-unit-price" class="calc-input" placeholder="0" min="0" oninput="onUnitPriceChanged()">
+                  <span style="font-size:0.8rem; color:#64748b; margin-bottom:2px;">1匹単価 (円)</span>
+                  <input type="number" inputmode="numeric" id="confirmed-unit-price" class="calc-input" placeholder="0" min="0" oninput="onUnitPriceChanged()">
                 </div>
                 <div class="calc-input-box">
-                  <span style="font-size:0.72rem; color:#64748b; margin-bottom:2px;">合計金額 (円)</span>
-                  <input type="number" id="confirmed-total-price" class="calc-input" placeholder="0" min="0" oninput="onTotalPriceChanged()">
+                  <span style="font-size:0.8rem; color:#64748b; margin-bottom:2px;">合計金額 (円)</span>
+                  <input type="number" inputmode="numeric" id="confirmed-total-price" class="calc-input" placeholder="0" min="0" oninput="onTotalPriceChanged()" onchange="onTotalPriceCommit()">
                 </div>
               </div>
+              <div class="price-hint" id="price-hint"></div>
             </div>
           </div>
         </div>
@@ -534,12 +556,11 @@
 
   <footer>
     <span id="last-sync-label">社内出荷管理システム (60秒毎自動同期)</span>
-    <a href="https://docs.google.com/spreadsheets/d/1ZiNel8TGJ-e7JMolkRagVOSnr1UczvQzpTa-F-s4p3o/edit" target="_blank" class="footer-link">📊 スプレッドシート</a>
   </footer>
 
   <script>
     const GAS_API_URL = Kawabata.Config.GAS_API_URL;
-    const OFFICIAL_LINE_ID = Kawabata.Config.OFFICIAL_LINE_ID;
+    const TOAST_OFFSET = 56; // 下の固定フッターに重ねない
 
     let currentTab = "orders";
     let rawOrders = [];
@@ -551,24 +572,68 @@
     let currentAddCustomerName = "";
     let selectedProductState = null;
 
-    // escapeHtml は下方(HTMLエスケープヘルパー)の定義に一本化（旧: Kawabata.escapeHtml ラッパーとの二重定義を整理）
-
-    // 二重初期化防止（initStaffAuth の callback は再ログイン後にも呼ばれる）
     let appStarted = false;
     let pollTimer = null;
     let fetchInFlight = null;
+    let fetchInFlightTouch = -1;
     let fetchSeq = 0;
     let pendingShipOps = 0;
+    let shipTouch = 0;            // 出荷操作の開始・終了のたびに増える（これより前に始めた取得の結果は捨てる）
     let showingCache = false;
+    let cacheStale = false;       // 保存済み一覧が10分より古い／日付が違う
+    let lastFetchTs = 0;          // 一覧を最後にサーバーから取れた時刻
     let productsMasterLoading = false;
     let addInFlight = false;
     const PICKING_CACHE_KEY = 'kawabata_picking_cache_v1';
+    const CHECKS_KEY = 'kawabata_picking_checks_v2';
+    const SUMMARY_CHECKS_KEY = 'kawabata_summary_checks_v2';
+    const NOTICE_FAILED_KEY = 'kawabata_notice_failed_v1';
+    const CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+    const UNDO_MS = 10000;
+
+    let noticeFailed = {};        // 「連絡した」を押した注文 { orderId: { ts, ack:true } }（表示を静めるだけ。通知未達の判定はサーバーの noticeStatus）
+    const noticeInFlight = {};    // 通知を送っている最中の注文
+    const beaconSentAt = {};      // 画面を離れるときにビーコンで送った注文の時刻
+
+    function toast(msg, opts) {
+      return Kawabata.showToast(msg, Object.assign({ bottomOffset: TOAST_OFFSET }, opts || {}));
+    }
+    function pad2(n) { return ('0' + n).slice(-2); }
+    function todayStr() {
+      const d = new Date();
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }
+    function loadChecks(key) {
+      // 今日のキー（日付|…）だけ残す。昨日以前のチェックは捨てる
+      let obj = {};
+      try { obj = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { obj = {}; }
+      const prefix = todayStr() + '|';
+      Object.keys(obj).forEach(k => { if (k.indexOf(prefix) !== 0) delete obj[k]; });
+      return obj;
+    }
+    function saveChecks() {
+      try {
+        localStorage.setItem(CHECKS_KEY, JSON.stringify(checkedItemsMap));
+        localStorage.setItem(SUMMARY_CHECKS_KEY, JSON.stringify(pickedSummaryMap));
+      } catch (e) {}
+    }
+    // 品目チェックのキー: 日付|注文番号|シートの行番号|数量（翌日や数量が変わったら別のキーになり外れる）
+    function itemKey(order, it, idx) {
+      const row = (it && it.rowNumber !== undefined && it.rowNumber !== null && it.rowNumber !== '') ? it.rowNumber : ('i' + idx);
+      return todayStr() + '|' + order.orderId + '|' + row + '|' + num(it && it.qty);
+    }
+    function summaryKey(category, it) {
+      return todayStr() + '|' + category + '|' + it.name + '|' + num(it.totalQty);
+    }
+    function isItemChecked(order, it, idx) {
+      return !!(order.isShipped || it.isShipped || checkedItemsMap[itemKey(order, it, idx)]);
+    }
 
     window.addEventListener('DOMContentLoaded', () => {
-      try {
-        checkedItemsMap = JSON.parse(localStorage.getItem('kawabata_picking_checks') || "{}");
-        pickedSummaryMap = JSON.parse(localStorage.getItem('kawabata_summary_checks') || "{}");
-      } catch (e) {}
+      checkedItemsMap = loadChecks(CHECKS_KEY);
+      pickedSummaryMap = loadChecks(SUMMARY_CHECKS_KEY);
+      try { noticeFailed = JSON.parse(localStorage.getItem(NOTICE_FAILED_KEY) || '{}') || {}; } catch (e) { noticeFailed = {}; }
+      Object.keys(noticeFailed).forEach(k => { const v = noticeFailed[k]; if (!v || typeof v !== 'object' || Date.now() - (v.ts || 0) > 3 * 86400000) delete noticeFailed[k]; });
 
       bindDelegatedEvents(); // DOMContentLoaded は1回だけ。innerHTML内の onclick の代わりに委譲で処理する
 
@@ -577,6 +642,9 @@
         Kawabata.staffLogout();
       });
 
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('pagehide', () => flushAllNotices(true));
+
       // 社内出荷スタッフ認証（未認証時はログインモーダル／共有端末コード入力表示）
       Kawabata.initStaffAuth('shipping', (staffInfo) => {
         console.log("[Staff] 認証成功:", staffInfo);
@@ -584,18 +652,39 @@
         if (!appStarted) {
           appStarted = true;
           renderFromCache();       // 前回の内容を即表示
-          pollTimer = setInterval(fetchPickingData, 60000);
+          startPolling();
         }
         fetchPickingData();        // 取得中の重複は fetchInFlight で吸収
         if (allProductsMaster.length === 0) loadProductsMaster();
       });
     });
 
+    // 画面が裏に回ったら60秒ごとの取得を止め、戻ったら1回取得して再開
+    function startPolling() {
+      stopPolling();
+      if (document.visibilityState === 'hidden') return;
+      pollTimer = setInterval(() => {
+        if (document.visibilityState !== 'hidden') fetchPickingData();
+      }, 60000);
+    }
+    function stopPolling() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        stopPolling();
+        flushAllNotices(true); // 待っている通知はすぐ送る（裏に回ると通信が止まることがあるのでビーコンで）
+      } else if (appStarted) {
+        fetchPickingData();
+        startPolling();
+      }
+    }
+
     function showStaffInfo(staffInfo) {
       const st = Kawabata.currentStaff() || staffInfo || {};
       const name = st.name || (staffInfo && staffInfo.name) || '';
       document.getElementById('staff-name').textContent = name ? '👤 ' + name : '';
-      document.getElementById('staff-info').style.display = 'inline-flex';
+      document.getElementById('staff-info').style.display = 'flex';
     }
 
     // 一覧のクリックはすべて data-* 属性＋委譲で処理（シート由来文字列をJS文字列に埋め込まない）
@@ -610,6 +699,8 @@
         if (act === 'check-item') toggleItemCheck(orderId, parseInt(el.dataset.idx, 10));
         else if (act === 'add-item') openAddFishModal(orderId, el.dataset.customerName);
         else if (act === 'ship') toggleOrderStatus(orderId, el.dataset.set === '1');
+        else if (act === 'notice-done') { noticeFailed[orderId] = { ts: Date.now(), ack: true }; persistNoticeFailed(); renderOrders(); }
+        else if (act === 'resend-notice') resendNotice(orderId);
       });
       document.getElementById('summary-container').addEventListener('click', (e) => {
         const retry = e.target.closest('[data-action="reload"]');
@@ -630,9 +721,13 @@
       try {
         const showAll = document.getElementById('status-filter').value !== 'unshipped';
         localStorage.setItem(PICKING_CACHE_KEY, JSON.stringify({
-          ts: Date.now(), showAll: showAll, orders: rawOrders, totalSummary: rawTotalSummary
+          ts: lastFetchTs || Date.now(), showAll: showAll, orders: rawOrders, totalSummary: rawTotalSummary
         }));
       } catch (e) {}
+    }
+    function fmtDateTime(ts) {
+      const d = new Date(ts);
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
     }
     function renderFromCache() {
       try {
@@ -642,14 +737,28 @@
         if (c.showAll !== showAll) return;
         rawOrders = c.orders;
         rawTotalSummary = c.totalSummary || [];
+        lastFetchTs = c.ts || 0;
         showingCache = true;
+        const d = new Date(c.ts);
+        cacheStale = !c.ts || (Date.now() - c.ts > CACHE_MAX_AGE_MS) || d.toDateString() !== new Date().toDateString();
+        updateStaleBanner();
         renderCurrentView();
         updateStats();
-        const d = new Date(c.ts);
-        const hhmm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-        setSyncLabel('前回の内容（' + hhmm + '時点）を表示中・最新を取得しています...');
+        if (cacheStale) setSyncLabel('⚠️ ' + fmtDateTime(c.ts) + ' 時点（古い内容）・最新を取得しています...');
+        else setSyncLabel('前回の内容（' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ' 時点）を表示中・最新を取得しています...');
       } catch (e) {}
     }
+    function updateStaleBanner() {
+      const el = document.getElementById('stale-banner');
+      if (!el) return;
+      if (showingCache && cacheStale) {
+        el.style.display = 'block';
+        el.textContent = fmtDateTime(lastFetchTs) + ' 時点（古い内容）です。最新を取得するまで出荷ボタンは押せません。';
+      } else {
+        el.style.display = 'none';
+      }
+    }
+    function shipLocked() { return showingCache && cacheStale; }
     function setSyncLabel(text) {
       const el = document.getElementById('last-sync-label');
       if (el) el.innerText = text;
@@ -680,40 +789,46 @@
         const el = document.getElementById('last-sync-label');
         el.style.cursor = 'pointer';
         el.onclick = () => { el.onclick = null; el.style.cursor = ''; fetchPickingData(); };
-        Kawabata.showToast('最新の一覧を取得できませんでした: ' + message, { type: 'error', duration: 5000 });
+        toast('最新の一覧を取得できませんでした: ' + message, { type: 'error', duration: 5000 });
         return;
       }
       const html = '<div class="empty-state"><div class="empty-icon">⚠️</div>' +
         '<div>データを読み込めませんでした</div>' +
-        '<div style="font-size:0.8rem;color:#888;margin:8px 0;word-break:break-all;">' + escapeHtml(String(message)) + '</div>' +
-        '<button type="button" data-action="reload" style="padding:12px 24px;border:none;border-radius:8px;background:#005bac;color:#fff;font-weight:bold;font-size:1rem;cursor:pointer;">再読み込み</button></div>';
+        '<div style="font-size:0.85rem;color:#475569;margin:8px 0;word-break:break-all;">' + escapeHtml(String(message)) + '</div>' +
+        '<button type="button" data-action="reload" style="padding:12px 24px;min-height:48px;border:none;border-radius:8px;background:#005bac;color:#fff;font-weight:bold;font-size:1rem;cursor:pointer;">再読み込み</button></div>';
       const o = document.getElementById('orders-container');
       const m = document.getElementById('summary-container');
       if (o) o.innerHTML = html;
       if (m) m.innerHTML = html;
     }
 
-    // データ取得（取得中の重複呼び出しは同じPromiseを返す）
+    // データ取得（取得中の重複は同じPromiseを返す。ただし出荷操作の前に始めた取得は使えないので、新しく取り直す）
     function fetchPickingData() {
-      if (fetchInFlight) return fetchInFlight;
-      fetchInFlight = doFetchPickingData().finally(() => { fetchInFlight = null; });
-      return fetchInFlight;
+      if (fetchInFlight && fetchInFlightTouch === shipTouch) return fetchInFlight;
+      const p = doFetchPickingData().finally(() => { if (fetchInFlight === p) fetchInFlight = null; });
+      fetchInFlight = p;
+      fetchInFlightTouch = shipTouch;
+      return p;
     }
     async function doFetchPickingData() {
       const btn = document.getElementById('refresh-btn');
       btn.classList.add('spinning');
       const mySeq = ++fetchSeq;
+      const touchAtStart = shipTouch;
 
       try {
         const showAll = document.getElementById('status-filter').value !== 'unshipped';
         const data = await Kawabata.apiCall('getPickingList', { showAll: showAll ? '1' : '0' }, { auth: 'staff' });
 
         if (data && data.status === 'success') {
-          // 出荷トグル送信中の取得結果は古い可能性があるので捨てる（トグル完了後に再取得）
-          if (pendingShipOps > 0 || mySeq !== fetchSeq) return;
+          // 出荷操作の後に始めた取得の結果だけ反映する（古い結果で出荷表示が戻るのを防ぐ）
+          if (pendingShipOps > 0 || mySeq !== fetchSeq || touchAtStart !== shipTouch) return;
           rawOrders = data.orders || [];
           rawTotalSummary = data.totalSummary || [];
           showingCache = false;
+          cacheStale = false;
+          lastFetchTs = Date.now();
+          updateStaleBanner();
           saveCache();
           renderCurrentView();
           updateStats();
@@ -740,13 +855,13 @@
       let totalSpeciesCount = 0;
 
       unshippedOrders.forEach(o => {
-        o.items.forEach(it => {
-          if (!it.isShipped) unshippedItemsCount += it.qty;
+        (o.items || []).forEach(it => {
+          if (!it.isShipped) unshippedItemsCount += num(it.qty);
         });
       });
 
       rawTotalSummary.forEach(sec => {
-        totalSpeciesCount += sec.items.length;
+        totalSpeciesCount += (sec.items || []).length;
       });
 
       document.getElementById('unshipped-order-count').innerText = unshippedOrders.length;
@@ -787,7 +902,7 @@
       const filter = document.getElementById('status-filter').value;
 
       let filtered = rawOrders.filter(o => {
-        if (filter === 'unshipped' && o.isShipped) return false;
+        if (filter === 'unshipped' && o.isShipped && !noticeMissing(o)) return false; // 通知未達の出荷済みは未発送の一覧にも出す
         if (filter === 'shipped' && !o.isShipped) return false;
         if (query) {
           const matchName = String(o.customerName || '').toLowerCase().includes(query);
@@ -799,17 +914,18 @@
       });
 
       if (filtered.length === 0) {
-        container.innerHTML = `
+        container.innerHTML = failedBannerHtml() + `
           <div class="empty-state">
             <div class="empty-icon">🎉</div>
             <div style="font-weight:bold; font-size:1.05rem;">未出荷の注文はありません</div>
-            <div style="font-size:0.8rem; margin-top:4px;">すべての注文のピッキング・発送が完了しています！</div>
+            <div style="font-size:0.85rem; margin-top:4px;">すべての注文のピッキング・発送が完了しています！</div>
           </div>
         `;
         return;
       }
 
-      container.innerHTML = filtered.map(order => {
+      const locked = shipLocked();
+      container.innerHTML = failedBannerHtml() + filtered.map(order => {
         const isShipped = !!order.isShipped;
         const ngAlertHtml = order.ngDates ? `
           <div class="ng-alert">
@@ -825,10 +941,9 @@
 
         // アイテムリスト
         const itemsHtml = (order.items || []).map((it, idx) => {
-          const checkKey = `${order.orderId}_${idx}`;
-          const isItemChecked = checkedItemsMap[checkKey] || isShipped;
+          const checked = isItemChecked(order, it, idx);
           return `
-            <div class="item-row ${isItemChecked ? 'checked' : ''}" data-action="check-item" data-order-id="${escapeHtml(order.orderId)}" data-idx="${idx}">
+            <div class="item-row ${checked ? 'checked' : ''}" data-action="check-item" data-order-id="${escapeHtml(order.orderId)}" data-idx="${idx}">
               <div class="item-left">
                 <div class="item-check-icon">✓</div>
                 <span class="item-category-tag">${escapeHtml(it.category || '生体')}</span>
@@ -839,24 +954,27 @@
           `;
         }).join('');
 
-        // 発送通知LINE用リンク（納品書PDFリンクは除外・注文番号を記載）
-        const shipMsg = `【発送完了のお知らせ】\n${order.customerName} 様\n\nご注文いただいた商品を本日発送いたしました。\n基本的には明日の午前中到着予定となります。\n到着後の水合わせ等のご準備をお願いいたします。\n\n🔖 注文番号: ${order.orderId}`;
-        const lineUrl = `https://line.me/R/oaMessage/${OFFICIAL_LINE_ID}/?${encodeURIComponent(shipMsg)}`;
+        const missing = noticeMissing(order);
+        const failedBadge = missing ? '<span class="status-badge notice-failed">⚠️ 通知未達</span>' : '';
+        const resendBtn = missing
+          ? `<button type="button" class="btn-action btn-resend-notice" data-action="resend-notice" data-order-id="${escapeHtml(order.orderId)}">🔔 通知を再送</button>`
+          : '';
 
         return `
           <div class="order-card ${isShipped ? 'shipped' : ''}" id="card-${escapeHtml(order.orderId)}">
             <div class="order-card-header">
-              <div>
+              <div style="min-width:0;">
                 <div class="order-cust-name">🏢 ${escapeHtml(order.customerName)} 様</div>
                 <div class="order-meta-info">
                   ${escapeHtml(order.orderId)} | 📅 ${escapeHtml(order.orderDate)}
-                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(safeTel(order.phone))}" style="color:#0284c7; text-decoration:none;">${escapeHtml(order.phone)}</a>` : ''}
+                  ${order.phone ? ` | 📞 <a href="tel:${escapeHtml(safeTel(order.phone))}" style="color:#0369a1; text-decoration:underline; display:inline-block; padding:12px 0;">${escapeHtml(order.phone)}</a>` : ''}
                 </div>
               </div>
-              <div>
+              <div class="order-badges">
                 <span class="status-badge ${isShipped ? 'shipped' : 'unshipped'}">
                   ${isShipped ? '✅ 発送済' : '⏳ 未発送'}
                 </span>
+                ${failedBadge}
               </div>
             </div>
 
@@ -872,14 +990,28 @@
 
             <div class="order-actions">
               ${isSafeDocUrl(order.pdfUrl) ? `<a href="${escapeHtml(order.pdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn-action btn-pdf">📄 納品書</a>` : ''}
-              <a href="${escapeHtml(lineUrl)}" class="btn-action btn-line">📤 発送LINE</a>
-              <button class="btn-action btn-ship-toggle ${isShipped ? 'is-shipped' : ''}" data-action="ship" data-order-id="${escapeHtml(order.orderId)}" data-set="${isShipped ? '0' : '1'}">
+              ${resendBtn}
+              <button type="button" class="btn-action btn-ship-toggle ${isShipped ? 'is-shipped' : ''}" data-action="ship" data-order-id="${escapeHtml(order.orderId)}" data-set="${isShipped ? '0' : '1'}" ${locked ? 'disabled' : ''}>
                 ${isShipped ? '↩ 未発送に戻す' : '📦 発送完了にする'}
               </button>
             </div>
           </div>
         `;
       }).join('');
+    }
+
+    // LINE でお知らせできなかった注文の一覧（電話で連絡したら「連絡した」で消す）
+    function failedBannerHtml() {
+      // サーバーの通知ログ(order.noticeStatus)から作る。この端末の保存には頼らない
+      const list = rawOrders.filter(o => noticeMissing(o) && !(noticeFailed[o.orderId] && noticeFailed[o.orderId].ack));
+      if (!list.length) return '';
+      return '<div class="notice-failed-box">' +
+        '<div style="font-weight:bold; margin-bottom:6px;">⚠️ 通知未達（LINE でお知らせできていません）</div>' +
+        list.map(o => {
+          const tel = o.phone ? ` <a href="tel:${escapeHtml(safeTel(o.phone))}" style="color:#7f1d1d; font-weight:bold; display:inline-block; padding:12px 4px;">📞 ${escapeHtml(o.phone)}</a>` : '';
+          return `<div class="nf-row"><span style="min-width:0;">${escapeHtml(o.customerName || o.orderId)} 様 <span style="font-size:0.8rem;">(${escapeHtml(o.orderId)})</span>${tel}</span>` +
+            `<button type="button" class="btn-nf-done" data-action="notice-done" data-order-id="${escapeHtml(o.orderId)}">連絡した</button></div>`;
+        }).join('') + '</div>';
     }
 
     // 2. 生体・品目合計ピッキング一覧の描画
@@ -899,7 +1031,7 @@
 
       let html = '';
       rawTotalSummary.forEach(sec => {
-        let items = sec.items;
+        let items = sec.items || [];
         if (query) {
           items = items.filter(it => String(it.name || '').toLowerCase().includes(query));
         }
@@ -909,8 +1041,7 @@
           <div class="category-section">
             <div class="category-title">📂 ${escapeHtml(sec.category)} (${items.length}種)</div>
             ${items.map(it => {
-              const pickKey = `${sec.category}_${it.name}`;
-              const isPicked = !!pickedSummaryMap[pickKey];
+              const isPicked = !!pickedSummaryMap[summaryKey(sec.category, it)];
               return `
                 <div class="summary-item-card ${isPicked ? 'picked' : ''}" data-action="pick-summary" data-category="${escapeHtml(sec.category)}" data-name="${escapeHtml(it.name)}">
                   <div>
@@ -933,100 +1064,230 @@
     // 各商品のタップ（チェック切り替え）
     function toggleItemCheck(orderId, itemIdx) {
       if (navigator.vibrate) navigator.vibrate(25);
-      const key = `${orderId}_${itemIdx}`;
+      const order = rawOrders.find(o => o.orderId === orderId);
+      const it = order && (order.items || [])[itemIdx];
+      if (!it) return;
+      const key = itemKey(order, it, itemIdx);
       checkedItemsMap[key] = !checkedItemsMap[key];
-      try {
-        localStorage.setItem('kawabata_picking_checks', JSON.stringify(checkedItemsMap));
-      } catch (e) {}
+      saveChecks();
       renderOrders();
     }
 
     // 生体集約のタップ（採取済み切り替え）
     function toggleSummaryPick(category, name) {
       if (navigator.vibrate) navigator.vibrate(25);
-      const key = `${category}_${name}`;
+      const sec = rawTotalSummary.find(s => s.category === category);
+      const it = sec && (sec.items || []).find(x => x.name === name);
+      if (!it) return;
+      const key = summaryKey(category, it);
       pickedSummaryMap[key] = !pickedSummaryMap[key];
-      try {
-        localStorage.setItem('kawabata_summary_checks', JSON.stringify(pickedSummaryMap));
-      } catch (e) {}
+      saveChecks();
       renderSummary();
     }
 
-    // 注文単位の「発送完了にする / 未発送に戻す」（楽観的UI＋元に戻す）
-    const shipQueue = {}; // 注文ごとに送信を直列化（連打・元に戻すとの順序入れ替わり防止）
+    // ==========================================
+    // 出荷: 先に出荷状態だけ送り(notify:false)、10秒の取り消し猶予のあとに客へ通知(sendShipNotice)
+    // ==========================================
+    const shipQueue = {};      // 注文ごとに送信を直列化（連打・元に戻すとの順序入れ替わり防止）
+    const pendingNotices = {}; // 通知待ち { orderId: { timer, sent, canceled, customerName } }
 
     function applyShipState(order, setShipped) {
       order.isShipped = setShipped;
       (order.items || []).forEach((it, idx) => {
         it.isShipped = setShipped;
-        checkedItemsMap[`${order.orderId}_${idx}`] = setShipped;
+        checkedItemsMap[itemKey(order, it, idx)] = setShipped;
       });
+      saveChecks();
+    }
+
+    function persistNoticeFailed() {
+      try { localStorage.setItem(NOTICE_FAILED_KEY, JSON.stringify(noticeFailed)); } catch (e) {}
+    }
+    // 通知結果を画面の注文にも反映する（次の取得でサーバーの値に置き換わる）
+    function setNoticeStatus(orderId, st) {
+      const o = rawOrders.find(x => x.orderId === orderId);
+      if (o) o.noticeStatus = st;
+      if (st === 'sent' || st === 'already_sent') { delete noticeFailed[orderId]; persistNoticeFailed(); }
+    }
+    // 出荷済みなのに通知が届いていない注文か（通知待ち・送信中・ビーコン送信直後は除く。古いサーバー応答で noticeStatus が無いときは判定しない）
+    function noticeMissing(order) {
+      if (!order || !order.isShipped) return false;
+      if (pendingNotices[order.orderId] || noticeInFlight[order.orderId]) return false;
+      if (beaconSentAt[order.orderId] && Date.now() - beaconSentAt[order.orderId] < 30000) return false;
+      const st = order.noticeStatus;
+      return st === '' || st === 'failed' || st === 'no_uid';
+    }
+    async function resendNotice(orderId) {
+      if (noticeInFlight[orderId]) return;
+      noticeInFlight[orderId] = true;
+      renderOrders();
+      const o = rawOrders.find(x => x.orderId === orderId) || {};
+      try {
+        const result = await Kawabata.apiCall('sendShipNotice', { orderId: orderId }, { auth: 'staff' });
+        delete noticeInFlight[orderId];
+        handleNoticeResult(orderId, o.customerName || '', result);
+      } catch (err) {
+        delete noticeInFlight[orderId];
+        handleNoticeResult(orderId, o.customerName || '', { status: 'error', notifyStatus: 'failed' });
+      }
+      renderOrders();
     }
 
     function toggleOrderStatus(orderId, setShipped, isUndo) {
-      if (navigator.vibrate) navigator.vibrate(40);
+      if (shipLocked()) {
+        toast('一覧が古いままです。最新を取得してから押してください。', { type: 'error', duration: 4000 });
+        return;
+      }
       const targetOrder = rawOrders.find(o => o.orderId === orderId);
       if (!targetOrder) return;
       if (!!targetOrder.isShipped === !!setShipped) return; // すでにその状態
+
+      if (setShipped && !isUndo) {
+        const unchecked = (targetOrder.items || []).filter((it, idx) => !isItemChecked(targetOrder, it, idx)).length;
+        if (unchecked > 0 && !window.confirm('未チェックが' + unchecked + '品あります。発送完了にしますか')) return;
+      }
+      if (navigator.vibrate) navigator.vibrate(40);
 
       // 変更前の状態を保存（失敗時に戻す）
       const prev = {
         isShipped: !!targetOrder.isShipped,
         items: (targetOrder.items || []).map(it => !!it.isShipped),
-        checks: (targetOrder.items || []).map((it, idx) => checkedItemsMap[`${orderId}_${idx}`])
+        checks: (targetOrder.items || []).map((it, idx) => checkedItemsMap[itemKey(targetOrder, it, idx)])
       };
       const customerName = targetOrder.customerName || '';
 
       // 楽観的UI更新（押した瞬間に反映）
+      shipTouch++;
       applyShipState(targetOrder, setShipped);
       renderOrders();
       updateStats();
       saveCache();
 
+      let entry = null;
       if (setShipped) {
-        Kawabata.showToast(`${customerName}様の注文を出荷済みにしました`, {
-          type: 'success', duration: 6000, actionLabel: '元に戻す',
-          onAction: () => toggleOrderStatus(orderId, false, true)
+        // 待っている通知があれば置き換える
+        cancelNotice(orderId);
+        entry = { timer: null, sent: false, canceled: false, customerName: customerName };
+        entry.timer = setTimeout(() => flushNotice(orderId, false), UNDO_MS);
+        pendingNotices[orderId] = entry;
+        entry.toast = toast(`${customerName}様の注文を出荷済みにしました。お客様への LINE は10秒後に送ります`, {
+          type: 'success', duration: UNDO_MS, actionLabel: '元に戻す',
+          onAction: () => { cancelNotice(orderId); toggleOrderStatus(orderId, false, true); }
         });
-      } else if (isUndo) {
-        Kawabata.showToast(`${customerName}様の注文を未出荷に戻しました`, { type: 'info', duration: 3000 });
+      } else {
+        cancelNotice(orderId);
+        setNoticeStatus(orderId, '');
+        if (isUndo) toast(`${customerName}様の注文を未出荷に戻しました（お客様には通知していません）`, { type: 'info', duration: 3500 });
       }
 
       pendingShipOps++;
       const run = async () => {
         try {
-          // 取り消し(未出荷へ戻す)時は notify:false でお客様へ通知しない
-          const payload = { orderId: orderId, isShipped: setShipped };
-          if (!setShipped) payload.notify = false;
+          // 出荷状態だけ先に送る。お客様への通知は猶予のあと sendShipNotice で別に送る
+          const payload = { orderId: orderId, isShipped: setShipped, notify: false };
           const result = await Kawabata.apiCall('updateShipStatus', payload, { auth: 'staff' });
           if (!result || result.status !== 'success') {
-            throw new Error((result && result.message) || '更新に失敗しました');
-          }
-          if (setShipped && result.notified) {
-            Kawabata.showToast('お客様にLINEで出荷をお知らせしました', { type: 'success', duration: 5000 });
+            throw new Error(friendlyMessage(result, '更新に失敗しました'));
           }
         } catch (err) {
           console.error("toggleOrderStatus error:", err);
+          if (entry) { entry.canceled = true; clearTimeout(entry.timer); if (pendingNotices[orderId] === entry) delete pendingNotices[orderId]; }
           // 表示を元に戻す
           const o = rawOrders.find(x => x.orderId === orderId);
           if (o) {
             o.isShipped = prev.isShipped;
             (o.items || []).forEach((it, idx) => {
               it.isShipped = prev.items[idx];
-              if (prev.checks[idx] === undefined) delete checkedItemsMap[`${orderId}_${idx}`];
-              else checkedItemsMap[`${orderId}_${idx}`] = prev.checks[idx];
+              const k = itemKey(o, it, idx);
+              if (prev.checks[idx] === undefined) delete checkedItemsMap[k];
+              else checkedItemsMap[k] = prev.checks[idx];
             });
+            saveChecks();
             renderOrders();
             updateStats();
             saveCache();
           }
-          Kawabata.showToast('出荷状態を更新できませんでした（元に戻しました）: ' + ((err && err.message) || '通信エラー'), { type: 'error', duration: 7000 });
+          toast('出荷状態を更新できませんでした（元に戻しました）: ' + ((err && err.message) || '通信エラー'), { type: 'error', duration: 7000 });
         }
       };
       shipQueue[orderId] = (shipQueue[orderId] || Promise.resolve()).then(run).finally(() => {
         pendingShipOps--;
+        shipTouch++;
         if (pendingShipOps === 0) fetchPickingData(); // 最新状態に同期
       });
+    }
+
+    function friendlyMessage(result, fallback) {
+      if (result && result.message) return result.message;
+      return fallback;
+    }
+
+    function cancelNotice(orderId) {
+      const e = pendingNotices[orderId];
+      if (!e) return;
+      e.canceled = true;
+      clearTimeout(e.timer);
+      delete pendingNotices[orderId];
+    }
+
+    // 待っている通知を今すぐ送る（猶予の終了・画面を離れるとき）
+    function flushNotice(orderId, viaBeacon) {
+      const e = pendingNotices[orderId];
+      if (!e || e.canceled || e.sent) return;
+      e.sent = true;
+      clearTimeout(e.timer);
+      delete pendingNotices[orderId];
+      // 取り消しトーストが残っていれば閉じる（もう取り消せないため）
+      if (e.toast && e.toast.close) { try { e.toast.close(); } catch (err) {} e.toast = null; }
+      if (viaBeacon) {
+        // 画面が裏に回る・閉じるときは、ビーコンで「出荷状態の更新→通知」を1回の呼び出しで送る
+        // （出荷状態の送信が終わる前に通知だけが届いて skipped になるのを防ぐ。通知はサーバー側でも1注文1回に絞られる）
+        try {
+          const token = localStorage.getItem(Kawabata.Config.STORAGE_KEYS.STAFF_SESSION_TOKEN) || '';
+          const body = JSON.stringify({ action: 'shipAndNotify', orderId: orderId, isShipped: true, sessionToken: token });
+          if (navigator.sendBeacon && navigator.sendBeacon(GAS_API_URL, new Blob([body], { type: 'text/plain;charset=utf-8' }))) {
+            beaconSentAt[orderId] = Date.now();
+            return;
+          }
+        } catch (err) {}
+      }
+      // 出荷状態の送信が終わってから通知を送る（同じ注文の送信は直列）
+      noticeInFlight[orderId] = true;
+      shipQueue[orderId] = (shipQueue[orderId] || Promise.resolve()).then(async () => {
+        try {
+          const result = await Kawabata.apiCall('sendShipNotice', { orderId: orderId }, { auth: 'staff' });
+          delete noticeInFlight[orderId];
+          handleNoticeResult(orderId, e.customerName, result);
+        } catch (err) {
+          console.error('sendShipNotice error:', err);
+          delete noticeInFlight[orderId];
+          handleNoticeResult(orderId, e.customerName, { status: 'error', notifyStatus: 'failed' });
+        }
+      });
+    }
+    function flushAllNotices(viaBeacon) {
+      Object.keys(pendingNotices).forEach(id => flushNotice(id, viaBeacon));
+    }
+
+    // 通知結果の表示（notifyStatus）
+    function handleNoticeResult(orderId, customerName, result) {
+      const st = (result && result.notifyStatus) || ((result && result.status === 'success') ? (result.notified ? 'sent' : 'skipped') : 'failed');
+      if (st === 'sent') {
+        setNoticeStatus(orderId, 'sent');
+        toast('お客様に LINE でお知らせしました', { type: 'success', duration: 5000 });
+      } else if (st === 'already_sent') {
+        setNoticeStatus(orderId, 'sent');
+      } else if (st === 'disabled') {
+        setNoticeStatus(orderId, 'disabled');
+        toast('通知は停止中です', { type: 'info', duration: 6000 });
+      } else if (st === 'no_uid' || st === 'failed') {
+        setNoticeStatus(orderId, st);
+        delete noticeFailed[orderId]; persistNoticeFailed();
+        // 消えない警告（✕で閉じられる）
+        toast((customerName ? customerName + '様: ' : '') + 'LINE でお知らせできませんでした。お電話でご連絡ください', { type: 'error', duration: 0 });
+      }
+      // skipped: 何も出さない（出荷状態が反映される前だった場合など。次の一覧取得で通知未達として出る）
+      renderOrders();
     }
 
     // ==========================================
@@ -1111,7 +1372,7 @@
       let html = '';
       matches.forEach(p => {
         const stockNum = p.stock !== undefined ? num(p.stock) : 0;
-        const stockStr = stockNum <= 0 ? `<span style="color:#ef4444; font-weight:bold;">在庫: ${stockNum} (0以下も追加可)</span>` : `在庫: ${stockNum}`;
+        const stockStr = stockNum <= 0 ? `<span style="color:#b91c1c; font-weight:bold;">在庫: ${stockNum} (0以下も追加可)</span>` : `在庫: ${stockNum}`;
         const priceStr = p.isAsk ? 'ASK' : `¥${num(p.price).toLocaleString()}`;
         const safeName = escapeHtml(p.name);
         const safeCat = escapeHtml(p.category || '魚');
@@ -1120,8 +1381,8 @@
         html += `
           <div class="suggest-item" data-action="select-master" data-id="${escapeHtml(p.id)}">
             <div>
-              <div><span class="suggest-item-badge">${safeCat}</span><span class="suggest-item-name">${safeName}</span><span style="font-size:0.75rem; color:#64748b;">${safeSize}</span></div>
-              <div class="suggest-item-meta">${stockStr}</div>
+              <div><span class="suggest-item-badge">${safeCat}</span><span class="suggest-item-name">${safeName}</span><span style="font-size:0.8rem; color:#475569;">${safeSize}</span></div>
+              <div class="suggest-item-meta" style="font-size:0.8rem;">${stockStr}</div>
             </div>
             <div class="suggest-item-right">
               <div class="suggest-item-price">${priceStr}</div>
@@ -1136,11 +1397,18 @@
       html += `
         <div class="suggest-manual-item" data-action="select-manual">
           <span>➕ ${manualLabel}</span>
-          <span style="font-size:0.75rem; color:#b45309;">タップして確定 →</span>
+          <span style="font-size:0.8rem; color:#92400e;">タップして確定 →</span>
         </div>
       `;
 
       box.innerHTML = html;
+    }
+
+    // 追加の二重送信防止ID。商品を選び直すたびに新しくし、同じ内容の再送では同じIDを使う
+    let addClientItemId = '';
+    let addClientItemSig = '';
+    function newItemId() {
+      return (Kawabata.newClientId ? Kawabata.newClientId() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)));
     }
 
     // マスタ商品タップで確定
@@ -1181,6 +1449,9 @@
 
     // 確定後の匹数・単価入力画面をセットアップ
     function setupConfirmedView() {
+      addClientItemId = newItemId();
+      addClientItemSig = '';
+      document.getElementById('price-hint').textContent = '';
       document.getElementById('fish-search-section').style.display = 'none';
       document.getElementById('add-fish-detail-area').style.display = 'block';
 
@@ -1207,7 +1478,15 @@
         stockHint.innerText = `現在庫: ${selectedProductState.stock} (在庫0以下でも追加可)`;
       }
 
-      catSelect.value = selectedProductState.category || '魚';
+      // マスタ商品はカテゴリを固定（在庫の減らし先がずれないように）。手入力は選べる
+      const cat = selectedProductState.category || '魚';
+      if (!Array.from(catSelect.options).some(o => o.value === cat)) {
+        const opt = document.createElement('option');
+        opt.value = cat; opt.textContent = cat;
+        catSelect.appendChild(opt);
+      }
+      catSelect.value = cat;
+      catSelect.disabled = !selectedProductState.isManual;
       qtyInput.value = selectedProductState.qty || 1;
       askCheckbox.checked = selectedProductState.isAsk;
 
@@ -1248,30 +1527,43 @@
       onQtyChanged();
     }
 
-    // 匹数変更時の再計算
-    function onQtyChanged() {
-      const qty = parseInt(document.getElementById('confirmed-qty-input').value, 10) || 1;
-      if (selectedProductState) selectedProductState.qty = qty;
+    function curQty() { return Math.max(1, parseInt(document.getElementById('confirmed-qty-input').value, 10) || 1); }
+    function curUnit() { return Math.max(0, parseFloat(document.getElementById('confirmed-unit-price').value) || 0); }
 
+    // 匹数変更時の再計算（合計 = 単価 × 数量）
+    function onQtyChanged() {
+      const qty = curQty();
+      if (selectedProductState) selectedProductState.qty = qty;
+      document.getElementById('price-hint').textContent = '';
       const isAsk = document.getElementById('confirmed-is-ask').checked;
       if (!isAsk) {
-        const unitPrice = parseFloat(document.getElementById('confirmed-unit-price').value) || 0;
-        document.getElementById('confirmed-total-price').value = Math.round(unitPrice * qty);
+        document.getElementById('confirmed-total-price').value = Math.round(curUnit() * qty);
       }
     }
 
     // 1匹単価入力時の合計金額自動計算
     function onUnitPriceChanged() {
-      const qty = parseInt(document.getElementById('confirmed-qty-input').value, 10) || 1;
-      const unitPrice = parseFloat(document.getElementById('confirmed-unit-price').value) || 0;
-      document.getElementById('confirmed-total-price').value = Math.round(unitPrice * qty);
+      document.getElementById('price-hint').textContent = '';
+      document.getElementById('confirmed-total-price').value = Math.round(curUnit() * curQty());
     }
 
-    // 合計金額入力時の1匹単価自動計算
+    // 合計金額入力中: 単価を逆算（入力の途中では合計を書き換えない）
     function onTotalPriceChanged() {
-      const qty = parseInt(document.getElementById('confirmed-qty-input').value, 10) || 1;
+      const qty = curQty();
       const totalPrice = parseFloat(document.getElementById('confirmed-total-price').value) || 0;
-      document.getElementById('confirmed-unit-price').value = qty > 0 ? Math.round(totalPrice / qty) : 0;
+      document.getElementById('confirmed-unit-price').value = Math.round(totalPrice / qty);
+    }
+    // 合計金額の入力が終わったとき: 単価×数量に合わせて合計を直し、ずれた分を知らせる
+    function onTotalPriceCommit() {
+      const qty = curQty();
+      const typed = parseFloat(document.getElementById('confirmed-total-price').value) || 0;
+      const unit = Math.round(typed / qty);
+      const adjusted = unit * qty;
+      document.getElementById('confirmed-unit-price').value = unit;
+      document.getElementById('confirmed-total-price').value = adjusted;
+      document.getElementById('price-hint').textContent = (adjusted !== typed)
+        ? `割り切れないため 単価 ¥${unit.toLocaleString()} × ${qty} = ¥${adjusted.toLocaleString()} にしました`
+        : '';
     }
 
     // ASK切り替え
@@ -1279,6 +1571,7 @@
       const isAsk = document.getElementById('confirmed-is-ask').checked;
       const unitPriceInput = document.getElementById('confirmed-unit-price');
       const totalPriceInput = document.getElementById('confirmed-total-price');
+      document.getElementById('price-hint').textContent = '';
       if (isAsk) {
         unitPriceInput.value = '';
         totalPriceInput.value = '';
@@ -1288,7 +1581,7 @@
         unitPriceInput.disabled = false;
         totalPriceInput.disabled = false;
         const basePrice = selectedProductState ? selectedProductState.price : 0;
-        const qty = parseInt(document.getElementById('confirmed-qty-input').value, 10) || 1;
+        const qty = curQty();
         unitPriceInput.value = basePrice || '';
         totalPriceInput.value = (basePrice * qty) || '';
       }
@@ -1310,8 +1603,8 @@
       const finalCat = catSelect.value || '魚';
       const qtyInput = document.getElementById('confirmed-qty-input');
       const finalQty = parseInt(qtyInput.value, 10) || 1;
-      if (finalQty <= 0) {
-        alert('匹数は1以上を指定してください');
+      if (finalQty <= 0 || finalQty > 999) {
+        alert('匹数は1〜999で指定してください');
         qtyInput.focus();
         return;
       }
@@ -1320,8 +1613,13 @@
       let finalUnitPrice = 0;
       let finalTotalPrice = 0;
       if (!isAsk) {
-        finalUnitPrice = parseFloat(document.getElementById('confirmed-unit-price').value) || 0;
-        finalTotalPrice = parseFloat(document.getElementById('confirmed-total-price').value) || (finalUnitPrice * finalQty);
+        // 合計から単価を決めた場合も、送る金額は 単価 × 数量 に合わせる（画面と注文の食い違い防止）
+        const typedTotal = parseFloat(document.getElementById('confirmed-total-price').value) || 0;
+        const typedUnit = parseFloat(document.getElementById('confirmed-unit-price').value) || 0;
+        finalUnitPrice = typedUnit > 0 ? Math.round(typedUnit) : Math.round(typedTotal / finalQty);
+        finalTotalPrice = finalUnitPrice * finalQty;
+        document.getElementById('confirmed-unit-price').value = finalUnitPrice;
+        document.getElementById('confirmed-total-price').value = finalTotalPrice;
       }
 
       let payloadCustName = currentAddCustomerName;
@@ -1336,6 +1634,21 @@
         }
       }
 
+      const itemBody = {
+        id: (selectedProductState && !selectedProductState.isManual) ? selectedProductState.id : "",
+        name: finalName,
+        category: finalCat,
+        qty: finalQty,
+        price: finalUnitPrice,
+        subtotal: finalTotalPrice,
+        isAsk: isAsk
+      };
+      // 同じ内容の再送は同じ clientItemId、内容を変えたら新しいID
+      const sig = JSON.stringify([currentAddOrderId, payloadCustName, payloadPhone, itemBody]);
+      if (!addClientItemId || (addClientItemSig && addClientItemSig !== sig)) addClientItemId = newItemId();
+      addClientItemSig = sig;
+      itemBody.clientItemId = addClientItemId;
+
       const submitBtn = document.getElementById('btn-submit-add-fish');
       addInFlight = true;
       submitBtn.disabled = true;
@@ -1344,36 +1657,31 @@
       let submitOk = false;
       try {
         const result = await Kawabata.apiCall('addOrderItem', {
-          orderId: currentAddOrderId,
+          orderId: currentAddOrderId === 'NEW' ? '' : currentAddOrderId,
           customerName: payloadCustName,
           phone: payloadPhone,
-          item: {
-            id: (selectedProductState && !selectedProductState.isManual) ? selectedProductState.id : "",
-            name: finalName,
-            category: finalCat,
-            qty: finalQty,
-            price: finalUnitPrice,
-            subtotal: finalTotalPrice,
-            isAsk: isAsk
-          }
+          clientItemId: addClientItemId,
+          item: itemBody
         }, { auth: 'staff' });
 
         if (result.status === 'success') {
           if (navigator.vibrate) navigator.vibrate(50);
           closeAddFishModal();
-          Kawabata.showToast(`✅ ${finalName} (${finalQty}匹) を追加しました！`, { type: 'success', duration: 3500 });
+          toast(`✅ ${finalName} (${finalQty}匹) を追加しました！`, { type: 'success', duration: 3500 });
           if (result.warning) {
-            // 在庫不足などの警告は目立つように長めに表示
-            Kawabata.showToast('⚠️ ' + result.warning, { type: 'error', duration: 10000 });
+            // 在庫を減らしていない等の警告は消えない表示にする
+            toast('⚠️ ' + result.warning, { type: 'error', duration: 0 });
           }
+          addClientItemId = '';
+          addClientItemSig = '';
           fetchPickingData();
           submitOk = true;
         } else {
-          alert('追加エラー: ' + (result.message || ''));
+          alert('追加できませんでした: ' + (result.message || '時間をおいてもう一度お試しください'));
         }
       } catch (err) {
         console.error("submitAddFishItem error:", err);
-        alert('通信エラーが発生しました。電波の良い場所で再度お試しください。');
+        alert('通信エラーが発生しました。電波の良い場所で、同じ内容のままもう一度お試しください。');
       } finally {
         addInFlight = false;
         submitBtn.innerText = '➕ 注文に追加する';
@@ -1382,7 +1690,7 @@
       }
     }
 
-    // トースト通知は Kawabata.showToast に統一（旧ローカル showToast は削除）
+    // トースト通知は Kawabata.showToast に統一（下の固定フッターに重ならないよう toast() で位置を上げる）
   </script>
 </body>
 </html>

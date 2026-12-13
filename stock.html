@@ -3,20 +3,20 @@
   川畑水産 システムファイル
   @file stock.html
   @title 在庫・生体管理コンソール（社内専用）
-  @version 2.7.0
-  @lastModified 2026-12-11 15:00:00 JST
+  @version 2.8.0
+  @lastModified 2026-12-13 15:00:00 JST
   @modifiedBy Claude
-  @note v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
+  @note v2.8.0: 写真アップロード失敗時は保存を中止(モーダルを閉じない)、編集は変えた項目だけ送信(vol 0/空を100にしない・商品名変更対応)、単価±50%以上で確認と保存後の元に戻す、在庫0でもその場で並べ替えない、直接入力は未保存表示＋フォーカス外れで保存、売切は離して確認付き、ヘッダー崩れ修正とログアウト追加、カテゴリチップ折り返し、本番シートへのリンク削除、タップ44px・入力16px・文字12px以上、拡大禁止の解除。 旧 v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>川畑水産 在庫・生体管理コンソール（社内専用）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js"></script>
+  <script src="assets/common.js?v=2.8.0"></script>
   <style>
     :root {
       --primary: #005bac;
@@ -26,13 +26,13 @@
       --bg: #f8fafc;
       --card: #ffffff;
       --text: #1e293b;
-      --text-muted: #64748b;
+      --text-muted: #475569;
       --border: #e2e8f0;
-      --success: #16a34a;
+      --success: #15803d;
       --success-bg: #dcfce7;
       --danger: #dc2626;
       --danger-bg: #fee2e2;
-      --warning: #d97706;
+      --warning: #92400e;
       --warning-bg: #fef3c7;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -40,23 +40,25 @@
 
     /* ヘッダー */
     header {
-      position: sticky; top: 0; z-index: 100;
+      position: static;
       background-color: var(--primary);
       color: #fff;
-      padding: 10px 14px;
-      box-shadow: 0 2px 8px rgba(0, 91, 172, 0.25);
+      padding: 10px 14px 2px;
     }
-    .header-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .header-title { font-size: 1.05rem; font-weight: bold; display: flex; align-items: center; gap: 6px; }
+    .header-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; margin-bottom: 6px; }
+    .header-title { font-size: 1.05rem; font-weight: bold; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
     .admin-badge {
-      font-size: 0.65rem; background: rgba(255, 255, 255, 0.25);
-      padding: 2px 6px; border-radius: 4px; font-weight: normal; letter-spacing: 0.5px;
+      font-size: 0.75rem; background: rgba(255, 255, 255, 0.25);
+      padding: 2px 6px; border-radius: 4px; font-weight: normal; letter-spacing: 0.5px; white-space: nowrap;
     }
-    .header-actions { display: flex; gap: 6px; }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
+    .staff-row { flex: 1 1 100%; order: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.8rem; white-space: nowrap; }
+    #staff-name { overflow: hidden; text-overflow: ellipsis; }
+    .tabs-bar { position: sticky; top: 0; z-index: 100; background-color: var(--primary); padding: 4px 14px 10px; box-shadow: 0 2px 8px rgba(0, 91, 172, 0.25); }
     .btn-header {
       background: rgba(255, 255, 255, 0.2); border: 1px solid rgba(255, 255, 255, 0.35);
-      color: #fff; border-radius: 6px; padding: 5px 10px; font-size: 0.78rem; font-weight: bold;
-      cursor: pointer; display: inline-flex; align-items: center; gap: 4px; text-decoration: none;
+      color: #fff; border-radius: 6px; padding: 0 12px; min-height: 44px; font-size: 0.85rem; font-weight: bold;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; white-space: nowrap;
     }
     .btn-header:active { background: rgba(255, 255, 255, 0.35); }
     .refresh-btn.spinning .spin-icon { animation: spin 1s linear infinite; }
@@ -68,7 +70,7 @@
       padding: 4px; border-radius: 8px;
     }
     .tab-btn {
-      flex: 1; padding: 8px 6px; font-size: 0.85rem; font-weight: bold;
+      flex: 1; padding: 6px 6px; min-height: 44px; font-size: 0.85rem; font-weight: bold;
       border: none; background: transparent; color: rgba(255, 255, 255, 0.85);
       border-radius: 6px; cursor: pointer; text-align: center; transition: all 0.15s ease;
     }
@@ -83,22 +85,22 @@
     }
     .search-row { display: flex; gap: 8px; align-items: center; }
     .search-input {
-      flex: 1; padding: 9px 12px; font-size: 0.9rem; border: 1px solid var(--border);
+      flex: 1; min-width: 0; min-height: 44px; padding: 9px 12px; font-size: 1rem; border: 1px solid #94a3b8;
       border-radius: 8px; outline: none; background: #f8fafc;
     }
     .search-input:focus { border-color: var(--primary); background: #fff; }
     .search-controls-row {
-      display: flex; gap: 8px; align-items: center;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
     }
     .status-select {
-      flex: 1; padding: 9px 10px; font-size: 0.82rem; border: 1px solid var(--border);
+      flex: 1 1 150px; min-width: 0; min-height: 44px; padding: 9px 10px; font-size: 1rem; border: 1px solid #94a3b8;
       border-radius: 8px; outline: none; background: #fff; font-weight: bold; color: #475569;
     }
 
     /* 在庫あり／売り切れセクション仕切り */
     .stock-section-divider {
       background: #f1f5f9; border: 1px dashed #cbd5e1; border-radius: 8px;
-      padding: 9px 12px; margin: 16px 0 10px 0; font-size: 0.8rem; font-weight: bold;
+      padding: 9px 12px; margin: 16px 0 10px 0; font-size: 0.85rem; font-weight: bold;
       color: #64748b; display: flex; align-items: center; justify-content: space-between;
     }
     .stock-section-divider.soldout {
@@ -107,14 +109,12 @@
 
     /* カテゴリチップ */
     .category-chips {
-      display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px;
-      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+      display: flex; flex-wrap: wrap; gap: 6px;
     }
-    .category-chips::-webkit-scrollbar { display: none; }
     .chip-btn {
-      white-space: nowrap; padding: 5px 12px; font-size: 0.78rem; font-weight: bold;
-      border-radius: 20px; border: 1px solid var(--border); background: #f8fafc;
-      color: #64748b; cursor: pointer; transition: all 0.12s ease;
+      white-space: nowrap; padding: 0 14px; min-height: 44px; font-size: 0.85rem; font-weight: bold;
+      border-radius: 22px; border: 1px solid #94a3b8; background: #f8fafc;
+      color: #334155; cursor: pointer; transition: all 0.12s ease;
     }
     .chip-btn.active {
       background: var(--primary); color: #fff; border-color: var(--primary);
@@ -130,7 +130,7 @@
       text-align: center;
     }
     .sum-val { font-size: 1.25rem; font-weight: bold; color: var(--primary); }
-    .sum-label { font-size: 0.7rem; color: var(--text-muted); margin-top: 2px; }
+    .sum-label { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
 
     /* 商品リストカード */
     .product-card {
@@ -152,19 +152,19 @@
     .img-placeholder { font-size: 1.8rem; color: #94a3b8; }
     .img-add-badge {
       position: absolute; bottom: 2px; right: 2px; background: rgba(0, 91, 172, 0.85);
-      color: #fff; font-size: 0.6rem; padding: 2px 4px; border-radius: 4px; font-weight: bold;
+      color: #fff; font-size: 0.75rem; padding: 2px 4px; border-radius: 4px; font-weight: bold;
     }
     .info-box { flex: 1; min-width: 0; }
     .badge-row { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 4px; }
     .badge {
-      font-size: 0.68rem; font-weight: bold; padding: 2px 6px; border-radius: 4px;
+      font-size: 0.75rem; font-weight: bold; padding: 2px 6px; border-radius: 4px;
     }
     .badge-cat { background: #e0f2fe; color: #0369a1; }
     .badge-tier-a { background: #fef3c7; color: #b45309; }
     .badge-tier-b { background: #e0e7ff; color: #4338ca; }
     .badge-tier-c { background: #fce7f3; color: #be185d; }
     .prod-name { font-size: 1rem; font-weight: bold; color: var(--text); line-height: 1.3; }
-    .prod-meta { font-size: 0.78rem; color: var(--text-muted); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .prod-meta { font-size: 0.85rem; color: var(--text-muted); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
     .prod-price { font-size: 0.95rem; font-weight: bold; color: var(--primary); }
 
     /* 在庫数コントロールバー */
@@ -176,40 +176,43 @@
       .stock-control-panel { flex-direction: row; align-items: center; justify-content: space-between; }
     }
     .stock-display-wrap { display: flex; align-items: center; gap: 6px; }
-    .stock-label { font-size: 0.78rem; color: var(--text-muted); font-weight: bold; white-space: nowrap; }
-    .stock-direct-box { display: flex; align-items: center; gap: 4px; }
+    .stock-label { font-size: 0.85rem; color: var(--text-muted); font-weight: bold; white-space: nowrap; }
+    .stock-direct-box { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .stock-input-direct {
-      width: 76px; height: 36px; text-align: center; font-size: 1.15rem; font-weight: 800;
-      border: 1.5px solid var(--border); border-radius: 6px; background: #fff; outline: none;
+      width: 84px; height: 44px; text-align: center; font-size: 1.15rem; font-weight: 800;
+      border: 1.5px solid #94a3b8; border-radius: 6px; background: #fff; outline: none;
       color: var(--text); padding: 0 4px; box-sizing: border-box;
     }
     .stock-input-direct:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(0, 91, 172, 0.15); }
     .stock-input-direct.zero { color: var(--danger); border-color: #fca5a5; background: #fff5f5; }
-    .stock-unit { font-size: 0.75rem; color: #64748b; font-weight: bold; }
+    .stock-input-direct.dirty { background: #fef08a; border-color: #ca8a04; color: #422006; }
+    .unsaved-label { font-size: 0.8rem; font-weight: bold; color: #854d0e; background: #fef08a; border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
+    .stock-unit { font-size: 0.85rem; color: #475569; font-weight: bold; }
     .btn-stock-save {
-      height: 36px; padding: 0 10px; background: var(--primary); color: #fff; border: none;
-      border-radius: 6px; font-size: 0.78rem; font-weight: bold; cursor: pointer; white-space: nowrap;
+      min-height: 44px; padding: 0 14px; background: var(--primary); color: #fff; border: none;
+      border-radius: 6px; font-size: 0.9rem; font-weight: bold; cursor: pointer; white-space: nowrap;
       transition: all 0.15s ease;
     }
     .btn-stock-save:active { background: var(--primary-dark); transform: scale(0.96); }
-    .stepper-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+    .stepper-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .stock-extra-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .btn-step {
-      width: 36px; height: 36px; border: 1px solid var(--border); background: #fff;
-      border-radius: 6px; font-size: 0.85rem; font-weight: bold; cursor: pointer;
+      width: 48px; height: 44px; border: 1px solid #94a3b8; background: #fff;
+      border-radius: 6px; font-size: 0.95rem; font-weight: bold; cursor: pointer;
       display: flex; align-items: center; justify-content: center; color: var(--text);
       user-select: none;
     }
     .btn-step:active { background: #e2e8f0; transform: scale(0.96); }
-    .btn-step.quick-zero { background: var(--danger-bg); color: var(--danger); border-color: #fca5a5; font-size: 0.75rem; width: auto; padding: 0 8px; }
-    .btn-step.quick-add { background: var(--success-bg); color: var(--success); border-color: #bbf7d0; font-size: 0.75rem; width: auto; padding: 0 8px; }
+    .btn-step.quick-zero { background: var(--danger-bg); color: #991b1b; border-color: #fca5a5; font-size: 0.9rem; width: auto; min-width: 84px; padding: 0 12px; margin-left: auto; }
+    .btn-step.quick-add { background: var(--success-bg); color: #166534; border-color: #86efac; font-size: 0.9rem; width: auto; min-width: 96px; padding: 0 12px; margin-left: auto; }
     .btn-edit-item {
-      padding: 0 10px; height: 36px; background: #fff; border: 1px solid var(--border);
-      border-radius: 6px; font-size: 0.78rem; font-weight: bold; color: #475569; cursor: pointer;
+      padding: 0 14px; min-height: 44px; background: #fff; border: 1px solid #94a3b8;
+      border-radius: 6px; font-size: 0.9rem; font-weight: bold; color: #334155; cursor: pointer;
       display: flex; align-items: center; gap: 3px;
     }
     .img-count-badge {
       position: absolute; top: 2px; right: 2px; background: rgba(0, 0, 0, 0.7);
-      color: #fff; font-size: 0.62rem; padding: 1px 4px; border-radius: 4px; font-weight: bold;
+      color: #fff; font-size: 0.75rem; padding: 1px 4px; border-radius: 4px; font-weight: bold;
     }
     /* 複数画像プレビューリスト */
     .multi-preview-list {
@@ -224,13 +227,13 @@
       width: 100%; height: 100%; object-fit: cover;
     }
     .multi-preview-remove {
-      position: absolute; top: 2px; right: 2px; width: 20px; height: 20px;
-      border-radius: 50%; background: rgba(0, 0, 0, 0.75); color: #fff; border: none;
-      font-size: 0.7rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      position: absolute; top: 0; right: 0; width: 44px; height: 44px;
+      border-radius: 0 0 0 14px; background: rgba(0, 0, 0, 0.75); color: #fff; border: none;
+      font-size: 1rem; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center;
     }
     .multi-preview-num {
-      position: absolute; bottom: 2px; left: 2px; background: rgba(0, 0, 0, 0.6);
-      color: #fff; font-size: 0.6rem; padding: 1px 4px; border-radius: 3px; font-weight: bold;
+      position: absolute; bottom: 2px; left: 2px; background: rgba(0, 0, 0, 0.7);
+      color: #fff; font-size: 0.75rem; padding: 1px 4px; border-radius: 3px; font-weight: bold;
     }
 
     /* 新規商品登録フォーム */
@@ -245,11 +248,11 @@
       padding-bottom: 8px;
     }
     .form-group { display: flex; flex-direction: column; gap: 5px; }
-    .form-label { font-size: 0.82rem; font-weight: bold; color: #334155; }
-    .form-label span.req { color: var(--danger); font-size: 0.7rem; margin-left: 4px; }
-    .form-label span.desc { color: var(--text-muted); font-size: 0.72rem; font-weight: normal; margin-left: 6px; }
+    .form-label { font-size: 0.85rem; font-weight: bold; color: #334155; }
+    .form-label span.req { color: var(--danger); font-size: 0.75rem; margin-left: 4px; }
+    .form-label span.desc { color: var(--text-muted); font-size: 0.75rem; font-weight: normal; margin-left: 6px; }
     .form-input, .form-select {
-      width: 100%; padding: 11px 12px; font-size: 0.95rem; border: 1.5px solid var(--border);
+      width: 100%; min-height: 44px; padding: 11px 12px; font-size: 1rem; border: 1.5px solid #94a3b8;
       border-radius: 8px; outline: none; background: #fff; box-sizing: border-box;
     }
     .form-input:focus, .form-select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0, 91, 172, 0.12); }
@@ -270,19 +273,19 @@
     .image-preview-box img { max-width: 100%; max-height: 220px; object-fit: contain; }
     .btn-remove-img {
       position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6);
-      color: #fff; border: none; border-radius: 20px; padding: 4px 10px; font-size: 0.75rem;
+      color: #fff; border: none; border-radius: 20px; padding: 4px 10px; font-size: 0.8rem;
       cursor: pointer; display: none;
     }
 
     /* 登録ボタン */
     .btn-submit-form {
-      padding: 14px; background: var(--primary); color: #fff; border: none;
+      padding: 14px; min-height: 48px; background: var(--primary); color: #fff; border: none;
       border-radius: 8px; font-size: 1.05rem; font-weight: bold; cursor: pointer;
       display: flex; align-items: center; justify-content: center; gap: 8px;
       box-shadow: 0 4px 12px rgba(0, 91, 172, 0.25);
     }
     .btn-submit-form:active { background: var(--primary-dark); }
-    .btn-submit-form:disabled { background: #cbd5e1; cursor: not-allowed; box-shadow: none; }
+    .btn-submit-form:disabled { background: #cbd5e1; color: #334155; cursor: not-allowed; box-shadow: none; }
 
     /* モーダル */
     .modal-overlay {
@@ -297,7 +300,7 @@
       flex-direction: column; gap: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.25);
     }
     .modal-title { font-size: 1.1rem; font-weight: bold; color: var(--primary); display: flex; justify-content: space-between; align-items: center; }
-    .modal-close { background: none; border: none; font-size: 1.3rem; color: #94a3b8; cursor: pointer; }
+    .modal-close { background: none; border: none; font-size: 1.4rem; color: #475569; cursor: pointer; min-width: 44px; min-height: 44px; border-radius: 8px; }
 
     /* 空ステータス・ローディング */
     .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
@@ -306,8 +309,8 @@
     /* フッター */
     footer {
       position: fixed; bottom: 0; left: 0; right: 0; background: #fff;
-      border-top: 1px solid var(--border); padding: 8px 14px; font-size: 0.75rem;
-      text-align: center; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;
+      border-top: 1px solid var(--border); padding: 8px 14px; font-size: 0.8rem;
+      text-align: center; color: var(--text-muted); display: flex; justify-content: center; align-items: center; min-height: 36px;
       z-index: 90;
     }
     .footer-link { color: var(--primary); text-decoration: none; font-weight: bold; }
@@ -316,7 +319,7 @@
     .toast-box {
       position: fixed; bottom: 65px; left: 50%; transform: translateX(-50%);
       background: #1e293b; color: #fff; padding: 10px 18px; border-radius: 30px;
-      font-size: 0.85rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0,0,0,0.25);
+      font-size: 0.9rem; font-weight: bold; box-shadow: 0 4px 15px rgba(0,0,0,0.25);
       z-index: 2000; display: none; align-items: center; gap: 6px; animation: fadeIn 0.15s ease;
     }
     @keyframes fadeIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
@@ -332,26 +335,31 @@
         <span class="admin-badge">社内専用</span>
       </div>
       <div class="header-actions">
-        <button class="btn-header" id="btn-issue-device-code" style="display:none; background:#0284c7; color:#fff;" title="出荷作業用の共有端末コードを発行">🔑 端末コード</button>
+        <button type="button" class="btn-header" id="btn-issue-device-code" style="display:none; background:#0369a1; color:#fff;" title="出荷作業用の共有端末コードを発行">🔑 端末コード</button>
         <a href="picking.html" class="btn-header" title="出荷ピッキング画面へ">📦 ピッキング</a>
-        <button class="btn-header refresh-btn" id="refresh-btn" onclick="fetchStockData()">
+        <button type="button" class="btn-header refresh-btn" id="refresh-btn" onclick="fetchStockData(true)">
           <span class="spin-icon">🔄</span>
           <span id="refresh-time-text">更新</span>
         </button>
       </div>
-    </div>
-
-    <div class="nav-tabs">
-      <button class="tab-btn active" id="tab-btn-list" onclick="switchView('list')">📋 在庫一覧・増減 (<span id="total-items-badge">0</span>)</button>
-      <button class="tab-btn" id="tab-btn-add" onclick="switchView('add')">➕ 新規商品登録</button>
+      <div class="staff-row" id="staff-info" style="display:none;">
+        <span id="staff-name"></span>
+        <button type="button" class="btn-header" id="staff-logout-btn">ログアウト</button>
+      </div>
     </div>
   </header>
+  <div class="tabs-bar">
+    <div class="nav-tabs">
+      <button type="button" class="tab-btn active" id="tab-btn-list" onclick="switchView('list')">📋 在庫一覧・増減 (<span id="total-items-badge">0</span>)</button>
+      <button type="button" class="tab-btn" id="tab-btn-add" onclick="switchView('add')">➕ 新規商品登録</button>
+    </div>
+  </div>
 
   <!-- ======================== ビュー1: 在庫一覧・増減 ======================== -->
   <div id="view-list">
     <div class="filter-panel">
       <div class="search-row">
-        <input type="text" class="search-input" id="search-input" placeholder="🔍 商品名・規格・IDで検索..." oninput="renderStockList()">
+        <input type="text" class="search-input" id="search-input" placeholder="🔍 商品名・規格・IDで検索..." oninput="renderStockList()" autocomplete="off">
       </div>
       <div class="search-controls-row">
         <select class="status-select" id="stock-sort-select" onchange="renderStockList()">
@@ -450,7 +458,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <label class="form-label">単価 (円)<span class="req">*</span></label>
               <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px; cursor:pointer;">
-                <input type="checkbox" id="add-is-ask" onchange="toggleAddAsk(this.checked)"> ASK
+                <input type="checkbox" id="add-is-ask" onchange="toggleAddAsk(this.checked)" style="width:22px;height:22px;"> ASK
               </label>
             </div>
             <input type="number" class="form-input" id="add-price" placeholder="例: 1500" min="0" step="10" required>
@@ -479,10 +487,10 @@
               <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">スマホの写真フォルダ・ファイルから選択、または直接撮影</div>
               
               <div style="margin-top:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-                <button type="button" class="btn-step" style="width:auto; padding:8px 14px; height:auto; background:#fff; border:1.5px solid var(--primary); color:var(--primary); font-weight:bold; font-size:0.82rem; border-radius:8px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;" onclick="document.getElementById('add-image-file').click()">
+                <button type="button" class="btn-step" style="width:auto; padding:8px 14px; min-height:44px; height:auto; background:#fff; border:1.5px solid var(--primary); color:var(--primary); font-weight:bold; font-size:0.82rem; border-radius:8px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;" onclick="document.getElementById('add-image-file').click()">
                   📁 写真・ファイルから選択
                 </button>
-                <button type="button" class="btn-step" style="width:auto; padding:8px 14px; height:auto; background:var(--primary); border:none; color:#fff; font-weight:bold; font-size:0.82rem; border-radius:8px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;" onclick="document.getElementById('add-image-camera').click()">
+                <button type="button" class="btn-step" style="width:auto; padding:8px 14px; min-height:44px; height:auto; background:var(--primary); border:none; color:#fff; font-weight:bold; font-size:0.82rem; border-radius:8px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;" onclick="document.getElementById('add-image-camera').click()">
                   📷 その場でカメラ撮影
                 </button>
               </div>
@@ -505,7 +513,7 @@
     <div class="modal-card">
       <div class="modal-title">
         <span>✏️ 商品情報の編集</span>
-        <button type="button" class="modal-close" onclick="closeEditModal()">✕</button>
+        <button type="button" class="modal-close" onclick="closeEditModal()" aria-label="閉じる">✕</button>
       </div>
 
       <input type="hidden" id="edit-category">
@@ -533,14 +541,14 @@
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <label class="form-label">単価 (円)</label>
             <label style="font-size:0.75rem; display:flex; align-items:center; gap:3px;">
-              <input type="checkbox" id="edit-is-ask" onchange="toggleEditAsk(this.checked)"> ASK
+              <input type="checkbox" id="edit-is-ask" onchange="toggleEditAsk(this.checked)" style="width:22px;height:22px;"> ASK
             </label>
           </div>
           <input type="number" class="form-input" id="edit-price" min="0">
         </div>
         <div class="form-group">
           <label class="form-label">容量 (vol)</label>
-          <input type="number" class="form-input" id="edit-vol" min="0">
+          <input type="number" class="form-input" id="edit-vol" min="0" placeholder="未設定">
         </div>
       </div>
 
@@ -553,10 +561,10 @@
         <input type="file" id="edit-image-file" accept="image/*" multiple style="display:none;" onchange="handleEditImagesSelected(event)">
         <input type="file" id="edit-image-camera" accept="image/*" capture="environment" style="display:none;" onchange="handleEditImagesSelected(event)">
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
-          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; height:auto; background:#f0f9ff; border:1.5px solid #0284c7; color:#0284c7; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-file').click()">
+          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; min-height:44px; height:auto; background:#f0f9ff; border:1.5px solid #0284c7; color:#0284c7; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-file').click()">
             📁 写真を追加
           </button>
-          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; height:auto; background:#0284c7; border:none; color:#fff; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-camera').click()">
+          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; min-height:44px; height:auto; background:#0284c7; border:none; color:#fff; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-camera').click()">
             📷 カメラで撮影
           </button>
         </div>
@@ -574,7 +582,7 @@
     <div class="modal-card" style="max-width:440px; padding:16px; text-align:center;">
       <div class="modal-title" style="margin-bottom:10px;">
         <span id="gallery-modal-title">生体写真</span>
-        <button type="button" class="modal-close" onclick="closePhotoGalleryModal()">✕</button>
+        <button type="button" class="modal-close" onclick="closePhotoGalleryModal()" aria-label="閉じる">✕</button>
       </div>
       <div style="position:relative; max-height:280px; display:flex; justify-content:center; align-items:center; background:#000; border-radius:8px; overflow:hidden;">
         <img id="gallery-main-img" style="max-height:280px; max-width:100%; object-fit:contain;" src="">
@@ -584,21 +592,29 @@
     </div>
   </div>
 
-      <button type="button" class="btn-submit-form" id="btn-save-edit" onclick="submitEditProduct()">
-        <span>💾 変更を保存する</span>
-      </button>
-    </div>
-  </div>
-
   <div class="toast-box" id="toast-box"></div>
 
   <footer>
-    <span id="sync-label">川畑水産 在庫管理 (Google Sheets自動同期)</span>
-    <a href="https://docs.google.com/spreadsheets/d/1ZiNel8TGJ-e7JMolkRagVOSnr1UczvQzpTa-F-s4p3o/edit" target="_blank" class="footer-link">📊 スプレッドシート原本</a>
+    <span id="sync-label">川畑水産 在庫管理</span>
   </footer>
 
   <script>
     const GAS_API_URL = Kawabata.Config.GAS_API_URL;
+    const TOAST_OFFSET = 56; // 下の固定フッターに重ねない
+    function toast(msg, opts) {
+      return Kawabata.showToast(msg, Object.assign({ bottomOffset: TOAST_OFFSET }, opts || {}));
+    }
+    // サーバーのエラー応答を画面の文言にする（message があればそれを優先。英語の例外文は出さない）
+    function apiErrorText(result, fallback) {
+      const code = result && result.code;
+      const msg = result && result.message;
+      if (code === 'CONFIG_ERROR') return 'シートの設定を直してください: ' + (msg || '設定に問題があります');
+      if (code === 'BAD_REQUEST') return msg || '入力内容を確認してください';
+      if (code === 'BUSY') return msg || 'ほかの操作と重なっています。少し待ってもう一度お試しください';
+      if (msg && /[぀-ヿ一-鿿]/.test(msg)) return msg;
+      return fallback || 'うまくいきませんでした。もう一度お試しください';
+    }
+    function yen(n) { return '¥' + num(n).toLocaleString(); }
 
     let rawStockItems = [];
     let selectedCategory = "ALL";
@@ -629,15 +645,29 @@
       });
       // 端末コード発行は共通モーダルを使用
       document.getElementById('btn-issue-device-code').addEventListener('click', () => Kawabata.issueSharedDeviceCode());
+      document.getElementById('staff-logout-btn').addEventListener('click', () => Kawabata.staffLogout());
+      // 在庫の直接入力: 値が変わったら黄色＋「未保存」、フォーカスが外れたら保存（委譲）
+      const listBox = document.getElementById('product-list-container');
+      listBox.addEventListener('input', (e) => {
+        const el = e.target.closest('.stock-input-direct');
+        if (el) markStockDirty(parseInt(el.dataset.idx, 10));
+      });
+      listBox.addEventListener('focusout', (e) => {
+        const el = e.target.closest ? e.target.closest('.stock-input-direct') : null;
+        if (el) saveDirectStock(parseInt(el.dataset.idx, 10));
+      });
 
       // 社内スタッフ認証 (stock権限以上)。callback は再ログイン後にも呼ばれるので冪等に作る
       Kawabata.initStaffAuth('stock', (staffInfo) => {
         console.log("[Stock] 認証完了:", staffInfo);
         const st = Kawabata.currentStaff() || staffInfo;
+        const nm = (st && st.name) || '';
+        document.getElementById('staff-name').textContent = nm ? '👤 ' + nm : '';
+        document.getElementById('staff-info').style.display = 'flex';
         const codeBtn = document.getElementById('btn-issue-device-code');
         if (codeBtn) codeBtn.style.display = (st && st.role === 'admin') ? 'inline-flex' : 'none';
         appStarted = true;
-        fetchStockData(); // 取得中の重複は fetchInFlight で吸収
+        fetchStockData(true); // 取得中の重複は fetchInFlight で吸収
       });
 
       // クリップボードからの画像貼り付け（Ctrl+V）サポート
@@ -653,7 +683,10 @@
     }
 
     // 在庫データ取得
-    function fetchStockData() {
+    // resort=true（更新ボタン・最初の読み込み）のときだけ並べ替える。保存後の自動取得は並びを動かさない
+    let fetchWantsResort = false;
+    function fetchStockData(resort) {
+      if (resort === true) fetchWantsResort = true;
       if (fetchInFlight) return fetchInFlight;
       fetchInFlight = doFetchStockData().finally(() => { fetchInFlight = null; });
       return fetchInFlight;
@@ -668,25 +701,30 @@
         if (data && data.status === 'success') {
           // 在庫送信中(デバウンス待ち含む)は、画面上の最新操作を上書きしないよう反映を見送り、完了後に再取得する
           if (isStockBusy()) { refetchAfterBusy = true; return; }
+          const resort = fetchWantsResort; fetchWantsResort = false;
+          const oldSort = {};
+          rawStockItems.forEach(it => { oldSort[it.category + '|' + it.id] = it._sortStock; });
           rawStockItems = data.items || [];
           rawStockItems.forEach((it, i) => {
+            const k = it.category + '|' + it.id;
+            it._sortStock = (!resort && oldSort[k] !== undefined) ? oldSort[k] : num(it.stock);
             it._rawIndex = i;
             it.stock = num(it.stock);
             it.serverStock = it.stock; // 読み込んだ時点の在庫数（expectedStock として送る）
           });
           renderCategoryChips(data.categories || []);
-          renderStockList();
+          renderStockList(true); // 並び（_sortStock）は上で決め済み
 
           const now = new Date();
           const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
           document.getElementById('refresh-time-text').innerText = timeStr;
         } else {
           console.error("API Error:", data && data.message);
-          Kawabata.showToast('在庫一覧を取得できませんでした' + ((data && data.message) ? ': ' + data.message : ''), { type: 'error', duration: 5000 });
+          toast('在庫一覧を取得できませんでした' + ((data && data.message) ? ': ' + apiErrorText(data, '') : ''), { type: 'error', duration: 5000 });
         }
       } catch (err) {
         console.error("fetchStockData error:", err);
-        Kawabata.showToast("⚠️ 通信エラーが発生しました", { type: 'error' });
+        toast("⚠️ 通信エラーが発生しました", { type: 'error' });
       } finally {
         btn.classList.remove('spinning');
       }
@@ -720,7 +758,8 @@
     }
 
     // リスト描画＆フィルター
-    function renderStockList() {
+    function renderStockList(keepOrder) {
+      if (keepOrder !== true) rawStockItems.forEach(it => { it._sortStock = num(it.stock); }); // 絞り込み・並び替え・更新のときだけ並べ直す
       const container = document.getElementById('product-list-container');
       const query = (document.getElementById('search-input').value || '').trim().toLowerCase();
       const statusFilter = document.getElementById('stock-status-filter') ? document.getElementById('stock-status-filter').value : 'all';
@@ -783,14 +822,14 @@
 
       if (sortMode === 'stock_first') {
         filtered.sort((a, b) => {
-          const aIn = (Number(a.stock) || 0) > 0 ? 1 : 0;
-          const bIn = (Number(b.stock) || 0) > 0 ? 1 : 0;
+          const aIn = num(a._sortStock) > 0 ? 1 : 0;
+          const bIn = num(b._sortStock) > 0 ? 1 : 0;
           if (aIn !== bIn) return bIn - aIn; // 在庫ありが上(1)、在庫切れが下(0)
           return (a._rawIndex || 0) - (b._rawIndex || 0);  // 同グループ内は元の登録順を維持
         });
       } else if (sortMode === 'qty_desc') {
         filtered.sort((a, b) => {
-          const diff = (Number(b.stock) || 0) - (Number(a.stock) || 0);
+          const diff = num(b._sortStock) - num(a._sortStock);
           if (diff !== 0) return diff;
           return (a._rawIndex || 0) - (b._rawIndex || 0);
         });
@@ -800,16 +839,17 @@
 
       let html = '';
       let hasShownDivider = false;
-      const hasInStock = filtered.some(it => (Number(it.stock) || 0) > 0);
+      const hasInStock = filtered.some(it => num(it._sortStock) > 0);
 
       filtered.forEach((it) => {
         const rawIdx = (it._rawIndex !== undefined) ? it._rawIndex : rawStockItems.indexOf(it);
         const isOut = (Number(it.stock) || 0) <= 0;
+        const isOutSorted = num(it._sortStock) <= 0;
 
         // 在庫あり優先ソート時、在庫あり商品が存在し、かつ最初の売り切れ商品が出現した場所に仕切りを表示
-        if (sortMode === 'stock_first' && isOut && !hasShownDivider && hasInStock) {
+        if (sortMode === 'stock_first' && isOutSorted && !hasShownDivider && hasInStock) {
           hasShownDivider = true;
-          const outCount = filtered.filter(x => (Number(x.stock) || 0) <= 0).length;
+          const outCount = filtered.filter(x => num(x._sortStock) <= 0).length;
           html += `
             <div class="stock-section-divider soldout">
               <span>⚠️ ここから下は現在売り切れ（在庫 0）の商品です</span>
@@ -843,7 +883,7 @@
                 <div class="prod-name">${escapeHtml(it.name)}</div>
                 <div class="prod-meta">
                   <span>規格: ${escapeHtml(it.size || '規格なし')}</span>
-                  <span>容量: ${num(it.vol)}vol</span>
+                  ${it.vol ? `<span>容量: ${num(it.vol)}vol</span>` : ''}
                 </div>
                 <div class="prod-price">${priceStr}</div>
               </div>
@@ -853,8 +893,9 @@
               <div class="stock-display-wrap">
                 <span class="stock-label">現在庫:</span>
                 <div class="stock-direct-box">
-                  <input type="number" class="stock-input-direct ${isOut ? 'zero' : ''}" id="stock-input-${rawIdx}" value="${num(it.stock)}" min="0" step="1" onkeydown="if(event.key==='Enter') saveDirectStock(${rawIdx})">
+                  <input type="number" inputmode="numeric" class="stock-input-direct ${isOut ? 'zero' : ''}" id="stock-input-${rawIdx}" data-idx="${rawIdx}" value="${num(it.stock)}" min="0" step="1" aria-label="現在庫" onkeydown="if(event.key==='Enter'){this.blur();}">
                   <span class="stock-unit">個</span>
+                  <span class="unsaved-label" id="unsaved-${rawIdx}" style="display:none;">未保存</span>
                   <button type="button" class="btn-stock-save" id="btn-save-stock-${rawIdx}" onclick="saveDirectStock(${rawIdx})">確定</button>
                 </div>
               </div>
@@ -864,8 +905,11 @@
                 <button type="button" class="btn-step" onclick="changeStock(${rawIdx}, -1)">−1</button>
                 <button type="button" class="btn-step" onclick="changeStock(${rawIdx}, 1)">＋1</button>
                 <button type="button" class="btn-step" onclick="changeStock(${rawIdx}, 5)">＋5</button>
-                ${isOut ? `<button type="button" class="btn-step quick-add" onclick="setExactStock(${rawIdx}, 10)">補充+10</button>` : `<button type="button" class="btn-step quick-zero" onclick="setExactStock(${rawIdx}, 0)">売切</button>`}
+              </div>
+
+              <div class="stock-extra-row">
                 <button type="button" class="btn-edit-item" onclick="openEditModal(${rawIdx})">✏️ 編集</button>
+                <span id="stock-quick-${rawIdx}">${quickButtonHtml(rawIdx, isOut)}</span>
               </div>
             </div>
           </div>
@@ -875,6 +919,28 @@
       container.innerHTML = html;
     }
 
+    // 売切 / 補充+10 ボタン（0になっても一覧は並べ替えず、ボタンだけ差し替える）
+    function quickButtonHtml(rawIdx, isOut) {
+      return isOut
+        ? `<button type="button" class="btn-step quick-add" onclick="setExactStock(${rawIdx}, 10)">補充+10</button>`
+        : `<button type="button" class="btn-step quick-zero" onclick="confirmSoldOut(${rawIdx})">売切</button>`;
+    }
+    function confirmSoldOut(index) {
+      const item = rawStockItems[index];
+      if (!item) return;
+      if (window.confirm(`「${item.name}」を売切（在庫0）にします。よろしいですか`)) setExactStock(index, 0);
+    }
+    function markStockDirty(index) {
+      const item = rawStockItems[index];
+      const inputEl = document.getElementById(`stock-input-${index}`);
+      if (!item || !inputEl) return;
+      const dirty = String(inputEl.value).trim() !== String(item.stock);
+      item._dirty = dirty;
+      inputEl.classList.toggle('dirty', dirty);
+      const lab = document.getElementById(`unsaved-${index}`);
+      if (lab) lab.style.display = dirty ? 'inline-block' : 'none';
+    }
+
     // 在庫数の直接入力・確定（負数・小数・空欄は拒否）
     async function saveDirectStock(index) {
       const item = rawStockItems[index];
@@ -882,15 +948,16 @@
       const inputEl = document.getElementById(`stock-input-${index}`);
       if (!inputEl) return;
       const raw = String(inputEl.value).trim();
+      if (raw === String(item.stock)) { item._dirty = false; markStockDirty(index); return; } // 変更なし
       if (!/^\d+$/.test(raw)) {
-        Kawabata.showToast("在庫は 0 以上の整数で入力してください（小数・負数・空欄は不可）", { type: 'error' });
-        inputEl.value = item.stock;
+        toast("在庫は 0 以上の整数で入力してください（小数・負数・空欄は不可）", { type: 'error' });
+        inputEl.value = item.stock; item._dirty = false; markStockDirty(index);
         return;
       }
       const val = parseInt(raw, 10);
       if (val > 1000000) {
-        Kawabata.showToast("在庫数が大きすぎます", { type: 'error' });
-        inputEl.value = item.stock;
+        toast("在庫数が大きすぎます", { type: 'error' });
+        inputEl.value = item.stock; item._dirty = false; markStockDirty(index);
         return;
       }
       applyStockUpdate(item, val, index);
@@ -914,27 +981,30 @@
     const STOCK_DEBOUNCE_MS = 600;
 
     function isStockBusy() {
-      return rawStockItems.some(it => it._timer || it._sending);
+      return rawStockItems.some(it => it._timer || it._sending || it._dirty);
     }
 
     function paintStockUI(item) {
       const index = item._rawIndex;
+      item._dirty = false;
       const inEl = document.getElementById(`stock-input-${index}`);
       if (inEl) {
         inEl.value = item.stock;
         inEl.classList.toggle('zero', item.stock <= 0);
+        inEl.classList.remove('dirty');
       }
+      const unsavedEl = document.getElementById(`unsaved-${index}`);
+      if (unsavedEl) unsavedEl.style.display = 'none';
+      const quickEl = document.getElementById(`stock-quick-${index}`);
+      if (quickEl) quickEl.innerHTML = quickButtonHtml(index, item.stock <= 0);
       const cardEl = document.getElementById(`p-card-${index}`);
       if (cardEl) cardEl.classList.toggle('out-of-stock', item.stock <= 0);
     }
 
     function applyStockUpdate(item, newStock, index) {
       if (navigator.vibrate) navigator.vibrate(30);
-      const wasOut = num(item.stock) <= 0;
       item.stock = newStock;
-      paintStockUI(item);
-      // 売切⇔在庫あり でボタン表示(売切/補充+10)や並びが変わるので再描画
-      if (wasOut !== (newStock <= 0)) renderStockList();
+      paintStockUI(item); // 売切⇔補充のボタンも差し替える。並べ替えは更新ボタン・絞り込み変更のときだけ
 
       clearTimeout(item._timer);
       item._timer = setTimeout(() => {
@@ -955,7 +1025,6 @@
         const result = await Kawabata.apiCall('updateStock', {
           category: item.category,
           id: item.id,
-          name: item.name,
           rowNumber: item.rowNumber,
           stock: target,
           expectedStock: expected
@@ -966,9 +1035,9 @@
           const now = (result.newStock !== undefined) ? num(result.newStock) : target;
           item.serverStock = now; // 以降の expectedStock（連続操作でもCONFLICTにしない）
           if (opts.isUndo) {
-            Kawabata.showToast(`↩ ${item.name} の在庫を元に戻しました（${prev} → ${now}）`, { type: 'info', duration: 3000 });
+            toast(`↩ ${item.name} の在庫を元に戻しました（${prev} → ${now}）`, { type: 'info', duration: 3000 });
           } else {
-            Kawabata.showToast(`${item.name} 在庫 ${prev} → ${now}`, {
+            toast(`${item.name} 在庫 ${prev} → ${now}`, {
               type: 'success', duration: 6000, actionLabel: '元に戻す',
               onAction: () => undoStock(item.category, item.id, prev)
             });
@@ -979,20 +1048,20 @@
           const cur = num(result.currentStock);
           item.stock = cur;
           item.serverStock = cur;
-          Kawabata.showToast(result.message || '他の端末で在庫が更新されていました。最新の在庫に直しました。', { type: 'error', duration: 8000 });
-          renderStockList();
+          toast(result.message || '他の端末で在庫が更新されていました。最新の在庫に直しました。', { type: 'error', duration: 8000 });
+          renderStockList(true);
         } else {
           item.stock = item.serverStock;
-          renderStockList();
-          Kawabata.showToast('在庫の更新に失敗しました: ' + ((result && result.message) || ''), { type: 'error', duration: 6000 });
+          renderStockList(true);
+          toast('在庫の更新に失敗しました: ' + apiErrorText(result, 'もう一度お試しください'), { type: 'error', duration: 6000 });
         }
       } catch (err) {
         console.error("Stock update error:", err);
         // 通信エラー: 反映されたか不明なので表示を戻して最新を取り直す
         item.stock = item.serverStock;
-        renderStockList();
+        renderStockList(true);
         refetchAfterBusy = true;
-        Kawabata.showToast('通信エラーが発生しました。電波の良い場所でお試しください。', { type: 'error', duration: 6000 });
+        toast('通信エラーが発生しました。電波の良い場所でお試しください。', { type: 'error', duration: 6000 });
       } finally {
         item._sending = false;
         if (item._resend) {
@@ -1006,7 +1075,7 @@
     function refreshAfterStock() {
       if (refetchAfterBusy && !isStockBusy()) {
         refetchAfterBusy = false;
-        fetchStockData();
+        fetchStockData(false);
       }
     }
 
@@ -1014,14 +1083,13 @@
     function undoStock(category, id, prevStock) {
       const item = rawStockItems.find(it => it.category === category && it.id === id);
       if (!item) {
-        Kawabata.showToast('商品が見つかりません。一覧を更新してください。', { type: 'error' });
+        toast('商品が見つかりません。一覧を更新してください。', { type: 'error' });
         return;
       }
       clearTimeout(item._timer);
       item._timer = null;
       item.stock = prevStock;
       paintStockUI(item);
-      renderStockList();
       flushStock(item, { isUndo: true });
     }
 
@@ -1031,18 +1099,25 @@
     function handleImageFilesSelected(event) {
       const files = event.target.files;
       if (!files || files.length === 0) return;
+      let room = 5 - currentSelectedImages.length - pendingAddReads;
       Array.from(files).forEach(file => {
         if (!file.type.startsWith('image/')) return;
+        if (room <= 0) { toast('写真は1回5枚までです', { type: 'error' }); return; }
+        room--;
         processImageFileToAddList(file);
       });
       event.target.value = '';
     }
 
+    let pendingAddReads = 0;
     function processImageFileToAddList(file) {
+      pendingAddReads++;
       const reader = new FileReader();
       reader.onload = (e) => {
         const img = new Image();
+        img.onerror = () => { pendingAddReads = Math.max(0, pendingAddReads - 1); };
         img.onload = () => {
+          pendingAddReads = Math.max(0, pendingAddReads - 1);
           const maxDim = 1200;
           let w = img.width, h = img.height;
           if (w > maxDim || h > maxDim) {
@@ -1140,7 +1215,7 @@
       const submitBtn = document.getElementById('btn-submit-create');
       if (submitBtn.disabled) return; // 二重送信防止
       const verr = validateProductNumbers(document.getElementById('add-stock'), document.getElementById('add-price'), document.getElementById('add-vol'), document.getElementById('add-is-ask').checked);
-      if (verr) { Kawabata.showToast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
+      if (verr) { toast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
       submitBtn.disabled = true;
       submitBtn.innerText = '⏳ Google Driveに画像を保存して登録中...';
 
@@ -1163,7 +1238,7 @@
           isAsk: isAsk,
           price: price,
           vol: vol,
-          images: currentSelectedImages
+          images: currentSelectedImages.map(o => ({ base64: o.base64, name: o.name || 'photo.jpg' })) // 送る形式は {base64, name}
         };
 
         const result = await Kawabata.apiCall('createProduct', payload, { auth: 'staff' });
@@ -1172,14 +1247,14 @@
           showToast(`🎉 「${name}」を登録しました！`);
           document.getElementById('add-product-form').reset();
           removeSelectedImage();
-          await fetchStockData();
+          await fetchStockData(true);
           switchView('list');
         } else {
-          alert('登録失敗: ' + (result.message || ''));
+          toast('登録できませんでした: ' + apiErrorText(result, '入力内容を確認してもう一度お試しください'), { type: 'error', duration: 8000 });
         }
       } catch (err) {
         console.error("Create product error:", err);
-        alert('通信エラーが発生しました。電波の良い場所でお試しください。');
+        toast('通信エラーです。電波の良い場所で、もう一度お試しください。', { type: 'error', duration: 6000 });
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerText = '💾 Google Driveに保存して登録する';
@@ -1189,6 +1264,7 @@
     // ======================== 商品編集モーダル（複数枚対応） ========================
     let editExistingImageUrls = [];
     let editNewImages = [];
+    let editOrig = null; // 開いたときの値（変わった項目だけ送るため）
     let editExpectedStock = 0; // 編集モーダルを開いた時点の在庫数（expectedStock として送る）
 
     function openEditModal(index) {
@@ -1202,7 +1278,7 @@
       document.getElementById('edit-size').value = it.size || '';
       document.getElementById('edit-stock').value = it.stock;
       editExpectedStock = num(it.serverStock !== undefined ? it.serverStock : it.stock);
-      document.getElementById('edit-vol').value = it.vol || 100;
+      document.getElementById('edit-vol').value = num(it.vol) > 0 ? it.vol : ''; // 0・空は空のまま（勝手に100にしない）
 
       const askCb = document.getElementById('edit-is-ask');
       const priceIn = document.getElementById('edit-price');
@@ -1212,6 +1288,11 @@
 
       editExistingImageUrls = (it.img || '').split(',').map(s => s.trim()).filter(Boolean);
       editNewImages = [];
+      editOrig = {
+        name: String(it.name || ''), size: String(it.size || ''), stock: num(it.stock),
+        vol: num(it.vol) > 0 ? num(it.vol) : '', isAsk: !!it.isAsk, price: it.isAsk ? '' : num(it.price),
+        imgs: editExistingImageUrls.join(',')
+      };
       renderEditImagesPreview();
 
       document.getElementById('edit-modal').style.display = 'flex';
@@ -1232,15 +1313,22 @@
       if (isAsk) p.value = '';
     }
 
+    let pendingEditReads = 0;
     function handleEditImagesSelected(e) {
       const files = e.target.files;
       if (!files || files.length === 0) return;
+      let room = 5 - editNewImages.length - pendingEditReads;
       Array.from(files).forEach(file => {
         if (!file.type.startsWith('image/')) return;
+        if (room <= 0) { toast('写真は1回5枚までです', { type: 'error' }); return; }
+        room--;
+        pendingEditReads++;
         const reader = new FileReader();
         reader.onload = (ev) => {
           const img = new Image();
+          img.onerror = () => { pendingEditReads = Math.max(0, pendingEditReads - 1); };
           img.onload = () => {
+            pendingEditReads = Math.max(0, pendingEditReads - 1);
             const maxDim = 1200;
             let w = img.width, h = img.height;
             if (w > maxDim || h > maxDim) {
@@ -1304,9 +1392,7 @@
       const saveBtn = document.getElementById('btn-save-edit');
       if (saveBtn.disabled) return; // 二重送信防止
       const verr = validateProductNumbers(document.getElementById('edit-stock'), document.getElementById('edit-price'), document.getElementById('edit-vol'), document.getElementById('edit-is-ask').checked);
-      if (verr) { Kawabata.showToast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
-      saveBtn.disabled = true;
-      saveBtn.innerText = '保存中...';
+      if (verr) { toast(verr.msg, { type: 'error' }); verr.el.focus(); return; }
 
       const cat = document.getElementById('edit-category').value;
       const rowNum = parseInt(document.getElementById('edit-row').value, 10);
@@ -1314,74 +1400,137 @@
       const name = document.getElementById('edit-name').value.trim();
       const size = document.getElementById('edit-size').value.trim();
       const stock = parseInt(document.getElementById('edit-stock').value, 10);
-      const vol = document.getElementById('edit-vol').value.trim() === '' ? 100 : parseFloat(document.getElementById('edit-vol').value);
+      const volRaw = document.getElementById('edit-vol').value.trim();
       const isAsk = document.getElementById('edit-is-ask').checked;
-      const price = isAsk ? 0 : parseFloat(document.getElementById('edit-price').value);
+      const priceRaw = document.getElementById('edit-price').value.trim();
+      const price = isAsk ? 0 : parseFloat(priceRaw);
+      if (!name) { toast('商品名を入力してください', { type: 'error' }); document.getElementById('edit-name').focus(); return; }
+
+      // 開いたときの値と比べて、変わった項目だけ送る
+      const o = editOrig || {};
+      const changed = {};
+      if (name !== o.name) changed.name = name;
+      if (size !== o.size) changed.size = size;
+      if (stock !== o.stock) changed.stock = stock;
+      if (volRaw !== '' && parseFloat(volRaw) !== num(o.vol)) changed.vol = parseFloat(volRaw);
+      if (isAsk !== !!o.isAsk) { changed.isAsk = isAsk; if (!isAsk) changed.price = price; }
+      else if (!isAsk && price !== num(o.price)) changed.price = price;
+
+      // 単価が大きく変わるときは確認（桁違いの入力を防ぐ）
+      const oldPrice = num(o.price);
+      if (changed.price !== undefined && !isAsk && oldPrice > 0) {
+        const ratio = price / oldPrice;
+        if (ratio >= 1.5 || ratio <= 0.5) {
+          if (!window.confirm(`${yen(oldPrice)} → ${yen(price)} に変更します。よろしいですか`)) return;
+        }
+      }
+
+      saveBtn.disabled = true;
+      saveBtn.innerText = '保存中...';
 
       try {
-        let uploadedUrls = [];
+        // 写真: 1枚でも保存できなければ全体を中止（モーダルは閉じない）
         if (editNewImages.length > 0) {
           saveBtn.innerText = '写真をGoogle Driveへ保存中...';
-          const upJson = await Kawabata.apiCall('uploadImage', {
-            id: id,
-            category: cat,
-            images: editNewImages
-          }, { auth: 'staff' });
-          if (upJson.status === 'success' && upJson.urls) {
-            uploadedUrls = upJson.urls;
+          const sending = editNewImages.slice();
+          let urls = [];
+          let upOk = false;
+          let upMsg = '';
+          try {
+            const upJson = await Kawabata.apiCall('uploadImage', {
+              id: id,
+              category: cat,
+              images: sending.map(x => ({ base64: x.base64, name: x.name || 'photo.jpg' })) // {base64, name}
+            }, { auth: 'staff' });
+            urls = (upJson && upJson.status === 'success' && Array.isArray(upJson.urls)) ? upJson.urls.filter(Boolean) : [];
+            upOk = urls.length === sending.length;
+            if (!upOk) console.warn('uploadImage failed', upJson);
+            upMsg = upOk ? '' : apiErrorText(upJson, '');
+          } catch (e) {
+            console.error('uploadImage error', e);
           }
+          if (!upOk) {
+            // 保存できた分は既存の写真に移し、残りだけ再送できるようにする（二重保存を避ける）
+            if (urls.length > 0) {
+              editExistingImageUrls = editExistingImageUrls.concat(urls);
+              editNewImages = editNewImages.slice(urls.length);
+              renderEditImagesPreview();
+            }
+            const failed = sending.length - urls.length;
+            toast(`写真${failed}枚を保存できませんでした。もう一度「変更を保存する」を押してください` + (upMsg ? '（' + upMsg + '）' : ''), { type: 'error', duration: 9000 });
+            return; // 保存を中止。モーダルは閉じない
+          }
+          editExistingImageUrls = editExistingImageUrls.concat(urls);
+          editNewImages = [];
+          renderEditImagesPreview();
+        }
+        const imgsNow = editExistingImageUrls.join(',');
+        if (imgsNow !== o.imgs) changed.img = imgsNow;
+
+        if (Object.keys(changed).length === 0) {
+          toast('変更はありません', { type: 'info' });
+          closeEditModal();
+          return;
         }
 
-        const allImageUrls = [...editExistingImageUrls, ...uploadedUrls].join(',');
-
-        const updatePayload = {
-          category: cat,
-          id: id,
-          rowNumber: rowNum,
-          name: name,
-          size: size,
-          stock: stock,
-          expectedStock: editExpectedStock,
-          vol: vol,
-          isAsk: isAsk,
-          price: price,
-          img: allImageUrls
-        };
+        const updatePayload = Object.assign({ category: cat, id: id, rowNumber: rowNum }, changed);
+        if (changed.stock !== undefined) updatePayload.expectedStock = editExpectedStock;
 
         const result = await Kawabata.apiCall('updateStock', updatePayload, { auth: 'staff' });
 
         if (result.status === 'success') {
           closeEditModal();
-          const prevS = (result.previousStock !== undefined) ? num(result.previousStock) : editExpectedStock;
-          const newS = (result.newStock !== undefined) ? num(result.newStock) : stock;
           const target = rawStockItems.find(it => it.category === cat && it.id === id);
-          if (target) { target.stock = newS; target.serverStock = newS; }
-          if (prevS !== newS) {
-            Kawabata.showToast(`✅ ${name} の情報を更新しました（在庫 ${prevS} → ${newS}）`, {
-              type: 'success', duration: 6000, actionLabel: '在庫を元に戻す',
-              onAction: () => undoStock(cat, id, prevS)
-            });
-          } else {
-            Kawabata.showToast(`✅ ${name} の情報を更新しました`, { type: 'success' });
+          let prevS = editExpectedStock, newS = stock;
+          if (changed.stock !== undefined) {
+            prevS = (result.previousStock !== undefined) ? num(result.previousStock) : editExpectedStock;
+            newS = (result.newStock !== undefined) ? num(result.newStock) : stock;
+            if (target) { target.stock = newS; target.serverStock = newS; }
           }
-          fetchStockData();
+          toast(`✅ ${name} の情報を更新しました` + (changed.stock !== undefined && prevS !== newS ? `（在庫 ${prevS} → ${newS}）` : ''), {
+            type: 'success', duration: 6000,
+            actionLabel: (changed.stock !== undefined && prevS !== newS) ? '在庫を元に戻す' : undefined,
+            onAction: (changed.stock !== undefined && prevS !== newS) ? (() => undoStock(cat, id, prevS)) : undefined
+          });
+          if (changed.price !== undefined && !isAsk && !o.isAsk) {
+            toast(`単価 ${yen(oldPrice)} → ${yen(price)}`, {
+              type: 'info', duration: 10000, actionLabel: '元に戻す',
+              onAction: () => undoPrice(cat, id, rowNum, oldPrice, name)
+            });
+          }
+          fetchStockData(false);
         } else if (result && result.code === 'CONFLICT') {
           // 編集中に他端末で在庫が変わった: 最新の在庫を反映して再確認を促す
           const cur = num(result.currentStock);
           editExpectedStock = cur;
           document.getElementById('edit-stock').value = cur;
           const target = rawStockItems.find(it => it.category === cat && it.id === id);
-          if (target) { target.stock = cur; target.serverStock = cur; renderStockList(); }
-          Kawabata.showToast((result.message || '他の端末で在庫が更新されていました。') + ' 在庫欄を最新(' + cur + ')にしました。確認して再度保存してください。', { type: 'error', duration: 9000 });
+          if (target) { target.stock = cur; target.serverStock = cur; renderStockList(true); }
+          toast((result.message || '他の端末で在庫が更新されていました。') + ' 在庫欄を最新(' + cur + ')にしました。確認して再度保存してください。', { type: 'error', duration: 9000 });
         } else {
-          alert('更新失敗: ' + (result.message || ''));
+          toast('更新できませんでした: ' + apiErrorText(result, 'もう一度お試しください'), { type: 'error', duration: 8000 });
         }
       } catch (err) {
         console.error("Edit product error:", err);
-        alert('通信エラーが発生しました。');
+        toast('通信エラーです。電波の良い場所で、もう一度お試しください。', { type: 'error', duration: 6000 });
       } finally {
         saveBtn.disabled = false;
         saveBtn.innerText = '💾 変更を保存する';
+      }
+    }
+
+    // 単価を直前の値に戻す（変えた項目＝単価だけを送る）
+    async function undoPrice(cat, id, rowNum, oldPrice, name) {
+      try {
+        const r = await Kawabata.apiCall('updateStock', { category: cat, id: id, rowNumber: rowNum, price: oldPrice, isAsk: false }, { auth: 'staff' });
+        if (r && r.status === 'success') {
+          toast(`↩ ${name} の単価を ${yen(oldPrice)} に戻しました`, { type: 'info', duration: 3500 });
+          fetchStockData(false);
+        } else {
+          toast('単価を戻せませんでした: ' + apiErrorText(r, 'もう一度お試しください'), { type: 'error', duration: 6000 });
+        }
+      } catch (e) {
+        toast('通信エラーで単価を戻せませんでした', { type: 'error', duration: 6000 });
       }
     }
 
@@ -1449,7 +1598,7 @@
 
     // 旧ローカル実装は Kawabata.showToast に統一（互換のため薄いラッパーを残す）
     function showToast(msg) {
-      Kawabata.showToast(msg, { duration: 3000 });
+      toast(msg, { duration: 3000 });
     }
   </script>
 </body>

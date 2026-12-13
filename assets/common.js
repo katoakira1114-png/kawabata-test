@@ -1,10 +1,10 @@
 /**
  * =============================================================================
  * 川畑水産 システム共通ライブラリ (assets/common.js)
- * @version 2.3.0
- * @lastModified 2026-12-11 15:00:00 JST
+ * @version 2.8.0
+ * @lastModified 2026-12-13 12:00:00 JST
  * @modifiedBy Claude
- * @note v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
+ * @note v2.8.0: トーストは出しっぱなしでも✕で閉じられる・表示位置を上げられる(bottomOffset / body[data-toast-offset])・role付与 / 認証切れ: LINE内では liff.login を呼ばず「閉じて開き直し」案内(liff.logout は先に呼ばない) / BUSY は自動で最大2回再試行(noRetry で無効) / 認証失敗・ログアウトで業務キャッシュを消去(洋上の未送信キューは残す) / スタッフログインに「あとでログイン」(上部の細い帯に縮む)・LINEログイン後の自動続行 / verifySession の expiresAt を保存し残り3日未満で再ログイン案内。 v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
  * =============================================================================
  */
 
@@ -22,6 +22,7 @@
 
   const KawabataConfig = {
     // 環境 ('production' | 'test')
+    VERSION: '2.8.0',
     ENV: IS_PROD_SITE ? 'production' : 'test',
 
     // GAS Web App エンドポイント (本番 / テスト自動切替)
@@ -43,6 +44,8 @@
     STORAGE_KEYS: {
       STAFF_SESSION_TOKEN: 'kawabata_staff_session_token',
       STAFF_USER_INFO: 'kawabata_staff_user_info',
+      STAFF_EXPIRES_AT: 'kawabata_staff_expires_at',
+      STAFF_EXPIRY_WARNED: 'kawabata_staff_expiry_warned',
       CATALOG_CACHE: 'kawabata_catalog_cache_v1',
       CART_CACHE: 'kawabata_cart_cache_v1',
       NG_DATES_CACHE: 'kawabata_ng_dates_v1',
@@ -96,96 +99,125 @@
 
     const requestBody = Object.assign({}, payload, { action: action });
 
-    // 認証トークンの付与
-    if (authType === 'customer') {
-      let idToken = null;
-      if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) {
-        try {
-          idToken = liff.getIDToken();
-        } catch (e) {
-          debugLog('Failed to get ID token:', e);
-        }
-      }
-      requestBody.idToken = idToken || "";
-    } else if (authType === 'staff') {
-      const sessionToken = localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN) || "";
-      requestBody.sessionToken = sessionToken;
+    // 認証トークンの付与(顧客のIDトークンは通信のたびに once() で付ける)
+    if (authType === 'staff') {
+      requestBody.sessionToken = localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN) || "";
     }
 
     debugLog(`[apiCall] action=${action}, authType=${authType}`);
 
-    // fetchタイムアウト制御
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const res = await fetch(KawabataConfig.GAS_API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8' // CORSプリフライト回避
-        },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) {
-        throw new Error(`HTTPエラー ${res.status}`);
-      }
-
-      const text = await res.text();
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch (parseErr) {
-        throw new Error("サーバーからの応答を解析できませんでした。");
-      }
-
-      // 共通認証エラーハンドリング
-      if (data && data.status === 'error') {
-        if (data.code === 'AUTH_REQUIRED' || data.code === 'SESSION_EXPIRED') {
-          if (!options.silentAuth) handleAuthFailure(authType, data);
-        } else if (data.code === 'FORBIDDEN' && authType === 'staff' && !options.silentAuth) {
-          showToast(data.message || 'この操作の権限がありません。', { type: 'error' });
+    // 1回分の通信(トークンは毎回付け直す)
+    async function once() {
+      const body = Object.assign({}, requestBody);
+      if (authType === 'customer') {
+        let t = null;
+        if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) {
+          try { t = liff.getIDToken(); } catch (e) { debugLog('Failed to get ID token:', e); }
         }
+        body.idToken = t || "";
       }
-
-      return data;
-    } catch (err) {
-      clearTimeout(timeoutId);
-      if (err.name === 'AbortError') {
-        throw new Error("通信がタイムアウトしました。電波の良い場所でお試しください。");
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(KawabataConfig.GAS_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // CORSプリフライト回避
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        if (!res.ok) throw new Error(`HTTPエラー ${res.status}`);
+        const text = await res.text();
+        try {
+          return JSON.parse(text);
+        } catch (parseErr) {
+          throw new Error("サーバーからの応答を解析できませんでした。");
+        }
+      } catch (err) {
+        clearTimeout(timeoutId);
+        if (err.name === 'AbortError') {
+          throw new Error("通信がタイムアウトしました。電波の良い場所でお試しください。");
+        }
+        throw err;
       }
-      throw err;
     }
+
+    let data = await once();
+
+    // BUSY(ロック待ち切れ): 1秒後・3秒後に自動で再試行してから失敗にする
+    if (!options.noRetry && action !== 'createProduct' && action !== 'uploadImage') { // 写真つきの登録は再試行すると二重登録になりうる
+      const delays = [1000, 3000];
+      for (let i = 0; i < delays.length && data && data.status === 'error' && data.code === 'BUSY'; i++) {
+        debugLog(`[apiCall] BUSY -> retry ${i + 1}`);
+        await new Promise(r => setTimeout(r, delays[i]));
+        data = await once();
+      }
+    }
+
+    // 共通認証エラーハンドリング
+    if (data && data.status === 'error') {
+      if (data.code === 'AUTH_REQUIRED' || data.code === 'SESSION_EXPIRED') {
+        if (!options.silentAuth) handleAuthFailure(authType, data);
+      } else if (data.code === 'FORBIDDEN' && authType === 'staff' && !options.silentAuth) {
+        showToast(data.message || 'この操作の権限がありません。', { type: 'error' });
+      }
+    }
+    return data;
+  }
+
+  // 端末に残した業務キャッシュを消す(認証失敗・ログアウト時)。
+  // 残すもの: 顧客側の一覧・カート・受取不可日・選択中タブ、洋上の未送信キュー、表示設定
+  const KEEP_KEYS = [
+    'kawabata_catalog_cache_v1', 'kawabata_cart_cache_v1', 'kawabata_ng_dates_v1', 'kawabata_active_tab',
+    'kawabata_cart_names_v1', 'kawabata_order_notes_v1', 'kawabata_client_order_id_v1',
+    'kawabata_collect_sync_queue_v1', 'kawabata_boat_sync_queue_v3',
+    'kawabata_boat_sunlight_mode', 'kawabata_boat_show_completed', 'kawabata_boat_datasource_mode_v3',
+    'kawabata_notice_failed_v1', 'kawabata_picking_checks_v2', 'kawabata_summary_checks_v2',
+    'kawabata_boat_requests_data_v3', 'kawabata_boat_rejected_v1',
+    'kawabata_phone', 'kawabata_cust_name'
+  ];
+  function clearBusinessCaches() {
+    try {
+      const names = [];
+      for (let i = 0; i < localStorage.length; i++) names.push(localStorage.key(i));
+      names.forEach(k => {
+        if (k && k.indexOf('kawabata_') === 0 && KEEP_KEYS.indexOf(k) < 0) {
+          try { localStorage.removeItem(k); } catch (e) {}
+        }
+      });
+    } catch (e) {}
   }
 
   // 認証失敗時のハンドリング
-  let customerReloginShown = false;
+  let customerAuthToast = null;
   function handleAuthFailure(authType, errorResponse) {
     debugLog('[handleAuthFailure]', authType, errorResponse);
     if (authType === 'customer') {
-      // 顧客画面: LIFFログインへ誘導(同じ画面で何度も聞かない)
-      if (customerReloginShown) return;
-      customerReloginShown = true;
-      if (!KawabataConfig.LIFF_ID_CUSTOMER) {
+      // 同じ画面で何度も出さない(出しっぱなしの案内が残っている間は追加しない)
+      if (customerAuthToast) return;
+      const inClient = (typeof liff !== 'undefined' && typeof liff.isInClient === 'function') ? (function () { try { return liff.isInClient(); } catch (e) { return false; } })() : false;
+      const onClose = () => { customerAuthToast = null; };
+      if (inClient) {
+        // LINEアプリ内では liff.login が効かないので、閉じて開き直してもらう(カートは端末に保存済み)
+        customerAuthToast = showToast('LINEの画面をいったん閉じて、もう一度開いてください（カートは保存されています）', {
+          type: 'error', duration: 0, actionLabel: '閉じる', onClose: onClose,
+          onAction: function () { try { liff.closeWindow(); } catch (e) {} }
+        });
+      } else if (!KawabataConfig.LIFF_ID_CUSTOMER) {
         alert("テスト用LIFF未設定のためLINEログインできません");
       } else if (typeof liff !== 'undefined' && liff.login) {
-        showToast("LINEの認証の有効期限が切れました。", {
-          type: 'error',
-          duration: 0,
-          actionLabel: 'LINEで再ログイン',
-          onAction: function () {
-            try { liff.logout(); } catch (e) {}
-            liff.login({ redirectUri: window.location.href });
-          }
+        customerAuthToast = showToast("LINEの認証の有効期限が切れました。", {
+          type: 'error', duration: 0, actionLabel: 'LINEで再ログイン', onClose: onClose,
+          onAction: function () { liff.login({ redirectUri: window.location.href }); }
         });
       }
     } else if (authType === 'staff') {
-      // 社内画面: セッショントークンを破棄してログインモーダル表示
+      // 社内画面: セッショントークンを破棄してログイン案内を表示
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO);
-      showStaffLoginModal("セッションの有効期限が切れたか、無効化されました。再ログインしてください。");
+      localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRES_AT);
+      showStaffLoginModal("セッションの有効期限が切れたか、無効化されました。再ログインしてください。", { fromFailure: true });
+      clearBusinessCaches(); // 消すのはスタッフのセッション失効のときだけ（顧客のLINE認証切れでは端末の保存を消さない）
     }
   }
 
@@ -217,6 +249,90 @@
     return staffLiffPromise;
   }
 
+  // 画面上部の細い帯(消えない案内。必要なら✕で閉じられる)
+  function showBand(id, message, opts = {}) {
+    if (!document.body) return null;
+    let box = document.getElementById('kawabata-band-box');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'kawabata-band-box';
+      box.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;display:flex;flex-direction:column;';
+      document.body.appendChild(box);
+    }
+    const old = document.getElementById(id);
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.id = id;
+    el.setAttribute('role', 'status');
+    el.style.cssText = 'background:#92400e;color:#fff;font-size:14px;font-weight:bold;padding:2px 10px;display:flex;align-items:center;justify-content:center;gap:10px;min-height:40px;font-family:-apple-system,sans-serif;line-height:1.3;';
+    const msg = document.createElement('span');
+    msg.textContent = message;
+    el.appendChild(msg);
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = opts.actionLabel;
+      b.style.cssText = 'background:#fff;color:#92400e;border:none;border-radius:6px;padding:6px 12px;font-weight:900;font-size:14px;min-height:36px;white-space:nowrap;';
+      b.addEventListener('click', opts.onAction);
+      el.appendChild(b);
+    }
+    if (opts.closable) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', '閉じる');
+      x.style.cssText = 'background:transparent;color:#fff;border:none;font-size:18px;min-width:44px;min-height:44px;';
+      x.addEventListener('click', () => el.remove());
+      el.appendChild(x);
+    }
+    box.appendChild(el);
+    return el;
+  }
+  function removeBand(id) {
+    const el = document.getElementById(id);
+    if (el) el.remove();
+  }
+
+  // スタッフログインの状態
+  let staffLoginDeferred = false;   // 「あとでログイン」を押した
+  let staffLoginBusy = false;       // ログイン処理中(二度押し防止)
+  const LOGIN_PENDING_KEY = 'kawabata_staff_login_pending';
+
+  function hasStaffSession() {
+    return !!localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
+  }
+
+  // 期限(epoch ms / epoch 秒 / 日時文字列)を ms にそろえる
+  function parseExpiresAt(v) {
+    if (v === null || v === undefined || v === '') return NaN;
+    if (typeof v === 'number' || /^\d+(\.\d+)?$/.test(String(v))) {
+      const n = Number(v);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    const t = Date.parse(String(v));
+    return isNaN(t) ? NaN : t;
+  }
+
+  // 期限まで3日を切ったら、港にいるうちの再ログインをお願いする(同じ期限では一度だけ)
+  function checkSessionExpiry() {
+    try {
+      const exp = Number(localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRES_AT));
+      if (!isFinite(exp) || exp <= 0) return;
+      const left = exp - Date.now();
+      if (left <= 0 || left >= 3 * 24 * 3600 * 1000) return;
+      if (localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRY_WARNED) === String(exp)) return;
+      localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRY_WARNED, String(exp));
+      showBand('kawabata-expiry-band', '港にいるうちに再ログインしてください（あと' + Math.max(1, Math.ceil(left / 86400000)) + '日で期限）', {
+        actionLabel: 'ログイン', closable: true,
+        onAction: () => { removeBand('kawabata-expiry-band'); showStaffLoginModal(''); }
+      });
+    } catch (e) {}
+  }
+  function saveExpiresAt(res) {
+    const t = parseExpiresAt(res && res.expiresAt);
+    if (isFinite(t)) localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRES_AT, String(t));
+  }
+
   async function initStaffAuth(requiredRole, onAuthenticated) {
     staffAuthCallback = onAuthenticated;
 
@@ -231,11 +347,14 @@
         // 保存済みのセッションがあれば、すぐ画面を開く(圏外や回線が遅いときに待たせない)。
         // 有効かどうかは裏で確認し、無効なら apiCall がログイン画面を出す。
         if (typeof onAuthenticated === 'function') onAuthenticated(userInfo);
+        checkSessionExpiry();
         if (navigator.onLine) {
           apiCall('verifySession', {}, { auth: 'staff' })
             .then(res => {
-              if (res && res.status === 'success' && res.user) {
-                localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO, JSON.stringify(res.user));
+              if (res && res.status === 'success') {
+                if (res.user) localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO, JSON.stringify(res.user));
+                saveExpiresAt(res);
+                checkSessionExpiry();
               }
             })
             .catch(e => debugLog('verifySession network error (offline use permitted):', e));
@@ -253,14 +372,33 @@
 
     // 未認証ならログインモーダルを表示
     showStaffLoginModal();
+
+    // LINEログインから戻ってきた(直前にこの画面でログインを押した)場合は、ボタンを押させず続きへ進む
+    try {
+      const pending = Number(localStorage.getItem(LOGIN_PENDING_KEY));
+      if (pending) {
+        localStorage.removeItem(LOGIN_PENDING_KEY);
+        if (Date.now() - pending < 10 * 60 * 1000 && typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) {
+          execStaffLineLogin();
+        }
+      }
+    } catch (e) {}
   }
 
   // スタッフ用ログインモーダルのDOM生成と表示
-  function showStaffLoginModal(errorMessage = "") {
+  // opts.fromFailure: 通信中に認証切れが分かった場合。「あとで」にしていれば、全画面では出さず帯だけにする
+  function showStaffLoginModal(errorMessage = "", opts = {}) {
+    if (opts.fromFailure && staffLoginDeferred) {
+      showStaffLoginBand();
+      return;
+    }
+    removeBand('kawabata-login-band');
     let modal = document.getElementById('kawabata-staff-auth-modal');
     if (!modal) {
       modal = document.createElement('div');
       modal.id = 'kawabata-staff-auth-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
       modal.innerHTML = `
         <style>
           #kawabata-staff-auth-modal {
@@ -268,21 +406,23 @@
             background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(4px);
             display: flex; align-items: center; justify-content: center;
             z-index: 99999; padding: 16px; font-family: -apple-system, sans-serif;
+            overflow-y: auto;
           }
           .kawabata-auth-card {
-            background: #ffffff; width: 100%; max-width: 400px;
+            background: #ffffff; width: 100%; max-width: 400px; max-height: 100%; overflow-y: auto;
             border-radius: 14px; padding: 24px 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.25);
             text-align: center;
           }
           .kawabata-auth-title { font-size: 1.15rem; font-weight: bold; color: #005bac; margin-bottom: 4px; }
-          .kawabata-auth-sub { font-size: 0.8rem; color: #64748b; margin-bottom: 18px; }
-          .kawabata-auth-err { background: #fee2e2; border: 1px solid #fca5a5; color: #dc2626; font-size: 0.78rem; padding: 8px 10px; border-radius: 6px; margin-bottom: 14px; text-align: left; }
+          .kawabata-auth-sub { font-size: 0.85rem; color: #555; margin-bottom: 18px; }
+          .kawabata-auth-err { background: #fee2e2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 0.85rem; padding: 8px 10px; border-radius: 6px; margin-bottom: 14px; text-align: left; }
           .kawabata-auth-btn-line {
-            width: 100%; background: #06c755; color: #fff; border: none; border-radius: 8px;
+            width: 100%; background: #15803d; color: #fff; border: none; border-radius: 8px;
             padding: 13px; font-size: 0.95rem; font-weight: bold; cursor: pointer; display: flex;
-            align-items: center; justify-content: center; gap: 8px; margin-bottom: 16px;
+            align-items: center; justify-content: center; gap: 8px; margin-bottom: 16px; min-height: 44px;
           }
-          .kawabata-auth-divider { display: flex; align-items: center; color: #94a3b8; font-size: 0.75rem; margin-bottom: 16px; }
+          .kawabata-auth-btn-line:disabled, .kawabata-auth-btn-code:disabled { opacity: .6; }
+          .kawabata-auth-divider { display: flex; align-items: center; color: #555; font-size: 0.8rem; margin-bottom: 16px; }
           .kawabata-auth-divider::before, .kawabata-auth-divider::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
           .kawabata-auth-divider span { padding: 0 8px; }
           .kawabata-code-input {
@@ -293,7 +433,11 @@
           .kawabata-code-input:focus { border-color: #005bac; }
           .kawabata-auth-btn-code {
             width: 100%; background: #005bac; color: #fff; border: none; border-radius: 8px;
-            padding: 11px; font-size: 0.88rem; font-weight: bold; cursor: pointer;
+            padding: 11px; font-size: 0.88rem; font-weight: bold; cursor: pointer; min-height: 44px;
+          }
+          .kawabata-auth-btn-later {
+            width: 100%; background: #fff; color: #334155; border: 1.5px solid #94a3b8; border-radius: 8px;
+            padding: 11px; font-size: 0.9rem; font-weight: bold; cursor: pointer; margin-top: 14px; min-height: 44px;
           }
         </style>
         <div class="kawabata-auth-card">
@@ -301,7 +445,7 @@
           <div class="kawabata-auth-title">川畑水産 社内認証</div>
           <div class="kawabata-auth-sub">社内スタッフ専用コンソールへのアクセス認証</div>
 
-          <div id="kawabata-auth-error-box" class="kawabata-auth-err" style="${errorMessage ? '' : 'display:none;'}">
+          <div id="kawabata-auth-error-box" class="kawabata-auth-err" role="alert" style="${errorMessage ? '' : 'display:none;'}">
             ${escapeHtml(errorMessage)}
           </div>
 
@@ -315,14 +459,15 @@
 
           <!-- 共有端末コード入力 -->
           <div>
-            <input type="text" id="kawabata-shared-code" class="kawabata-code-input" placeholder="6桁コード" maxlength="6" inputmode="numeric">
+            <input type="text" id="kawabata-shared-code" class="kawabata-code-input" placeholder="6桁コード" maxlength="6" inputmode="numeric" style="font-size:16px;">
             <button type="button" class="kawabata-auth-btn-code" id="btn-staff-code-login">
               端末登録コードで認証 (出荷専用)
             </button>
           </div>
-          <div style="font-size: 0.72rem; color: #94a3b8; margin-top: 12px; line-height: 1.4;">
+          <div style="font-size: 0.8rem; color: #555; margin-top: 12px; line-height: 1.4;">
             ※作業場共有タブレット等は、管理者が発行した6桁コードでログインできます（10分有効）。
           </div>
+          <button type="button" class="kawabata-auth-btn-later" id="btn-staff-login-later">あとでログイン（このまま続ける）</button>
         </div>
       `;
       document.body.appendChild(modal);
@@ -330,6 +475,7 @@
       // イベントリスナー設定
       document.getElementById('btn-staff-line-login').addEventListener('click', execStaffLineLogin);
       document.getElementById('btn-staff-code-login').addEventListener('click', execSharedCodeLogin);
+      document.getElementById('btn-staff-login-later').addEventListener('click', deferStaffLogin);
     } else {
       modal.style.display = 'flex';
       const errBox = document.getElementById('kawabata-auth-error-box');
@@ -344,79 +490,115 @@
     }
   }
 
+  // 「あとでログイン」: 全画面をやめて、上部の細い帯に縮める
+  function deferStaffLogin() {
+    const modal = document.getElementById('kawabata-staff-auth-modal');
+    if (modal) modal.style.display = 'none';
+    if (!hasStaffSession()) {
+      staffLoginDeferred = true;
+      showStaffLoginBand();
+    }
+  }
+  function showStaffLoginBand() {
+    showBand('kawabata-login-band', 'ログインが必要です', {
+      actionLabel: 'ログイン',
+      onAction: () => { staffLoginDeferred = false; showStaffLoginModal(''); }
+    });
+  }
+
+  function showAuthError(msg) {
+    const errBox = document.getElementById('kawabata-auth-error-box');
+    if (errBox) {
+      errBox.innerText = msg;
+      errBox.style.display = 'block';
+    } else {
+      alert(msg);
+    }
+  }
+  function setLoginBusy(on) {
+    staffLoginBusy = on;
+    ['btn-staff-line-login', 'btn-staff-code-login'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.disabled = on;
+    });
+  }
+
+  // ログイン成功時の共通処理(トークン保存・画面を閉じる・呼び出し元へ通知)
+  function staffLoginSucceeded(res) {
+    localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN, res.sessionToken);
+    const loginUser = res.user || res.staff || { name: 'スタッフ', role: '' };
+    localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO, JSON.stringify(loginUser));
+    saveExpiresAt(res);
+    staffLoginDeferred = false;
+    try { localStorage.removeItem(LOGIN_PENDING_KEY); } catch (e) {}
+    const modal = document.getElementById('kawabata-staff-auth-modal');
+    if (modal) modal.style.display = 'none';
+    removeBand('kawabata-login-band');
+    removeBand('kawabata-expiry-band');
+    if (typeof staffAuthCallback === 'function') staffAuthCallback(loginUser);
+  }
+
   // スタッフLINEログイン実行
   async function execStaffLineLogin() {
+    if (staffLoginBusy) return; // 二度押し防止
     if (!KawabataConfig.LIFF_ID_STAFF) {
-      const errBox0 = document.getElementById('kawabata-auth-error-box');
-      if (errBox0) {
-        errBox0.innerText = "テスト用LIFF未設定のためLINEログインできません";
-        errBox0.style.display = 'block';
-      }
-      alert("テスト用LIFF未設定のためLINEログインできません");
+      showAuthError("テスト用LIFF未設定のためLINEログインできません");
       return;
     }
     if (typeof liff === 'undefined') {
-      alert("LINE SDKの読み込みに失敗しました。ページを再読み込みしてください。");
+      showAuthError("LINE SDKの読み込みに失敗しました。ページを再読み込みしてください。");
       return;
     }
+    let navigating = false;
+    setLoginBusy(true);
     try {
       await ensureLiff(KawabataConfig.LIFF_ID_STAFF);
-      if (!liff.isLoggedIn()) {
-        liff.login({ redirectUri: window.location.href });
-        return;
-      }
-      const idToken = liff.getIDToken();
+      const idToken = liff.isLoggedIn() ? liff.getIDToken() : null;
       if (!idToken) {
+        // ログイン画面へ移動。戻ってきたら自動で続きへ進めるよう印を残す
+        try { localStorage.setItem(LOGIN_PENDING_KEY, String(Date.now())); } catch (e) {}
+        navigating = true;
         liff.login({ redirectUri: window.location.href });
-        return;
+        return; // 画面が移動するので、ボタンは押せないままにしておく
       }
 
       // GASへスタッフログインリクエスト
       const res = await apiCall('staffLogin', { idToken: idToken }, { auth: 'public' });
       if (res.status === 'success' && res.sessionToken) {
-        localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN, res.sessionToken);
-        const loginUser = res.user || res.staff || { name: 'スタッフ', role: '' };
-        localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO, JSON.stringify(loginUser));
-        document.getElementById('kawabata-staff-auth-modal').style.display = 'none';
-        if (typeof staffAuthCallback === 'function') staffAuthCallback(loginUser);
+        staffLoginSucceeded(res);
       } else {
-        const errBox = document.getElementById('kawabata-auth-error-box');
-        if (errBox) {
-          errBox.innerText = res.message || "スタッフマスタに登録されていないか、無効化されています。";
-          errBox.style.display = 'block';
-        }
+        showAuthError(res.message || "スタッフマスタに登録されていないか、無効化されています。");
       }
     } catch (e) {
-      alert("ログイン処理中にエラーが発生しました: " + e.message);
+      showAuthError("ログイン処理中にエラーが発生しました。電波の良い場所でもう一度お試しください。");
+      debugLog('execStaffLineLogin error', e);
+    } finally {
+      if (!navigating) setLoginBusy(false);
     }
   }
 
   // 共有端末コードログイン実行
   async function execSharedCodeLogin() {
+    if (staffLoginBusy) return;
     const codeInput = document.getElementById('kawabata-shared-code');
     const code = codeInput ? codeInput.value.trim() : '';
     if (!code || code.length !== 6) {
-      alert("6桁の登録コードを入力してください。");
+      showAuthError("6桁の登録コードを入力してください。");
       return;
     }
-
+    setLoginBusy(true);
     try {
       const res = await apiCall('registerSharedDevice', { deviceCode: code }, { auth: 'public' });
       if (res.status === 'success' && res.sessionToken) {
-        localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN, res.sessionToken);
-        const loginUser = res.user || res.staff || { name: 'スタッフ', role: '' };
-        localStorage.setItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO, JSON.stringify(loginUser));
-        document.getElementById('kawabata-staff-auth-modal').style.display = 'none';
-        if (typeof staffAuthCallback === 'function') staffAuthCallback(loginUser);
+        staffLoginSucceeded(res);
       } else {
-        const errBox = document.getElementById('kawabata-auth-error-box');
-        if (errBox) {
-          errBox.innerText = res.message || "コードが無効か、有効期限が切れています。";
-          errBox.style.display = 'block';
-        }
+        showAuthError(res.message || "コードが無効か、有効期限が切れています。");
       }
     } catch (e) {
-      alert("コード認証中にエラーが発生しました: " + e.message);
+      showAuthError("コード認証中にエラーが発生しました。電波の良い場所でもう一度お試しください。");
+      debugLog('execSharedCodeLogin error', e);
+    } finally {
+      setLoginBusy(false);
     }
   }
 
@@ -439,10 +621,14 @@
     if (confirm("この端末からログアウトしますか？")) {
       const sessionToken = localStorage.getItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
       if (sessionToken) {
-        try { await apiCall('staffLogout', {}, { auth: 'staff', silentAuth: true, timeout: 8000 }); } catch (e) {}
+        try { await apiCall('staffLogout', {}, { auth: 'staff', silentAuth: true, timeout: 8000, noRetry: true }); } catch (e) {}
       }
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO);
+      localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRES_AT);
+      localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRY_WARNED);
+      try { localStorage.removeItem(LOGIN_PENDING_KEY); } catch (e) {}
+      clearBusinessCaches(); // 洋上の未送信キューは残る
       location.reload();
     }
   }
@@ -476,25 +662,40 @@
   /**
    * 画面下に短いお知らせを出す。取り消しボタン付きにもできる。
    * @param {string} message
-   * @param {object} opts { type: 'info'|'success'|'error', duration: ms(0で出しっぱなし), actionLabel, onAction }
+   * @param {object} opts { type: 'info'|'success'|'error', duration: ms(0で出しっぱなし。必ず✕で閉じられる),
+   *                        actionLabel, onAction, onClose, bottomOffset: 下からの距離px(既定 body[data-toast-offset] か 16) }
    */
   function showToast(message, opts = {}) {
     let box = document.getElementById('kawabata-toast-box');
     if (!box) {
       box = document.createElement('div');
       box.id = 'kawabata-toast-box';
-      box.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483646;display:flex;flex-direction:column;gap:8px;width:min(94vw,440px);pointer-events:none;';
+      box.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:2147483646;display:flex;flex-direction:column;gap:8px;width:min(94vw,440px);pointer-events:none;';
       document.body.appendChild(box);
     }
+    // 表示位置: オプション > ページの data-toast-offset > 16px(固定フッターがある画面は後者で上げる)
+    let off = Number(opts.bottomOffset);
+    if (opts.bottomOffset === undefined || !isFinite(off)) {
+      off = Number(document.body && document.body.dataset ? document.body.dataset.toastOffset : NaN);
+      if (!isFinite(off)) off = 16;
+    }
+    box.style.bottom = `calc(${off}px + env(safe-area-inset-bottom, 0px))`;
+
     const colors = { info: '#1e293b', success: '#15803d', error: '#b91c1c' };
     const t = document.createElement('div');
+    t.setAttribute('role', opts.type === 'error' ? 'alert' : 'status');
     t.style.cssText = `pointer-events:auto;background:${colors[opts.type] || colors.info};color:#fff;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:bold;display:flex;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.3);`;
     const msg = document.createElement('div');
     msg.style.cssText = 'flex:1;line-height:1.4;';
     msg.textContent = message;
     t.appendChild(msg);
     let closed = false;
-    const close = () => { if (!closed) { closed = true; t.remove(); } };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      t.remove();
+      if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) {} }
+    };
     if (opts.actionLabel && typeof opts.onAction === 'function') {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -503,8 +704,18 @@
       btn.addEventListener('click', () => { close(); opts.onAction(); });
       t.appendChild(btn);
     }
-    box.appendChild(t);
     const duration = opts.duration === undefined ? (opts.actionLabel ? 6000 : 3000) : opts.duration;
+    if (!(duration > 0)) {
+      // 出しっぱなしのお知らせは、必ず✕で閉じられる
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', '閉じる');
+      x.style.cssText = 'background:transparent;color:#fff;border:none;font-size:20px;min-width:44px;min-height:44px;flex:none;';
+      x.addEventListener('click', close);
+      t.appendChild(x);
+    }
+    box.appendChild(t);
     if (duration > 0) setTimeout(close, duration);
     return { close: close };
   }
@@ -527,7 +738,7 @@
       const b = document.createElement('div');
       b.id = 'kawabata-test-env-badge';
       b.textContent = 'テスト環境';
-      b.style.cssText = 'position:fixed;top:4px;right:4px;z-index:2147483647;background:#d9534f;color:#fff;font-size:11px;font-weight:bold;padding:2px 8px;border-radius:10px;opacity:.85;pointer-events:none;';
+      b.style.cssText = 'position:fixed;top:4px;right:4px;z-index:2147483647;background:#d9534f;color:#fff;font-size:12px;font-weight:bold;padding:2px 8px;border-radius:10px;opacity:.85;pointer-events:none;';
       document.body.appendChild(b);
     });
   }
@@ -560,6 +771,10 @@
     initStaffAuth: initStaffAuth,
     showStaffLoginModal: showStaffLoginModal,
     showToast: showToast,
+    showBand: showBand,
+    removeBand: removeBand,
+    handleAuthFailure: handleAuthFailure,
+    clearBusinessCaches: clearBusinessCaches,
     newClientId: newClientId,
     currentStaff: currentStaff,
     issueSharedDeviceCode: issueSharedDeviceCode,
