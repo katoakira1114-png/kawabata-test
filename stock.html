@@ -3,10 +3,12 @@
   川畑水産 システムファイル
   @file stock.html
   @title 在庫・生体管理コンソール（社内専用）
-  @version 2.8.1
-  @lastModified 2026-12-13 15:00:00 JST
+  @version 2.9.2
+  @lastModified 2026-12-26 21:00:00 JST
   @modifiedBy Claude
-  @note v2.8.1: 初回の読み込み失敗は日本語＋［もう一度］ボタン、数を直した帯は1枚に更新(次の行のボタンを隠さない余白)、新規登録の単価・容量は step=1、ASKのタップ領域44px、混雑(BUSY)の文言、長い英数字の商品名は折り返し、読み込み中の数字は「–」。 旧 v2.8.0: 写真アップロード失敗時は保存を中止(モーダルを閉じない)、編集は変えた項目だけ送信(vol 0/空を100にしない・商品名変更対応)、単価±50%以上で確認と保存後の元に戻す、在庫0でもその場で並べ替えない、直接入力は未保存表示＋フォーカス外れで保存、売切は離して確認付き、ヘッダー崩れ修正とログアウト追加、カテゴリチップ折り返し、本番シートへのリンク削除、タップ44px・入力16px・文字12px以上、拡大禁止の解除。 旧 v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
+  @note v2.9.2: 入力欄に読み上げ用の名前、売り切れの区切りとヘッダーのボタンのコントラスト、お知らせは編集画面の題名・✕と入力中の欄に重ねない。 旧 v2.9.1: ?filter=out|duplicate で絞り込んで開く、［表示］にIDが重なる商品を追加、重なる2行目以降に「お客様の画面に出ていません」、編集を開いている間のお知らせは上に出す。
+  旧 v2.9.0: 上部を折りたたみ(検索1行＋カテゴリ1行、並び・表示は［絞り込み］、登録は［＋新規］)、IDが重なる商品を赤で表示、権限が無いときの文、自分でログアウトしたら洋上の一覧も消す、管理者に［管理］。
+  旧 v2.8.1: 初回の読み込み失敗は日本語＋［もう一度］ボタン、数を直した帯は1枚に更新(次の行のボタンを隠さない余白)、新規登録の単価・容量は step=1、ASKのタップ領域44px、混雑(BUSY)の文言、長い英数字の商品名は折り返し、読み込み中の数字は「–」。 旧 v2.8.0: 写真アップロード失敗時は保存を中止(モーダルを閉じない)、編集は変えた項目だけ送信(vol 0/空を100にしない・商品名変更対応)、単価±50%以上で確認と保存後の元に戻す、在庫0でもその場で並べ替えない、直接入力は未保存表示＋フォーカス外れで保存、売切は離して確認付き、ヘッダー崩れ修正とログアウト追加、カテゴリチップ折り返し、本番シートへのリンク削除、タップ44px・入力16px・文字12px以上、拡大禁止の解除。 旧 v2.7.0: 在庫更新に expectedStock(CONFLICT対応)・600msデバウンス・成功トースト＋元に戻す、数値入力の厳格チェック(負数/小数/空欄拒否)、端末コード発行をKawabata.issueSharedDeviceCode()へ統一(adminのみ表示)、initStaffAuth二重呼び出し対策、onclick文字列埋め込みをdata属性へ、画像URLはhttpsのみ。 旧: セキュリティ刷新: スタッフセッション認可 / 管理者端末コード発行 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +18,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>川畑水産 在庫・生体管理コンソール（社内専用）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.1"></script>
+  <script src="assets/common.js?v=2.9.2"></script>
   <style>
     :root {
       --primary: #005bac;
@@ -56,7 +58,7 @@
     #staff-name { overflow: hidden; text-overflow: ellipsis; }
     .tabs-bar { position: sticky; top: 0; z-index: 100; background-color: var(--primary); padding: 4px 14px 10px; box-shadow: 0 2px 8px rgba(0, 91, 172, 0.25); }
     .btn-header {
-      background: rgba(255, 255, 255, 0.2); border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.35);
       color: #fff; border-radius: 6px; padding: 0 12px; min-height: 44px; font-size: 0.85rem; font-weight: bold;
       cursor: pointer; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; white-space: nowrap;
     }
@@ -104,7 +106,7 @@
       color: #64748b; display: flex; align-items: center; justify-content: space-between;
     }
     .stock-section-divider.soldout {
-      background: #fef2f2; border-color: #fecaca; color: #dc2626;
+      background: #fef2f2; border-color: #fecaca; color: #b91c1c;
     }
 
     /* カテゴリチップ */
@@ -324,54 +326,78 @@
       z-index: 2000; display: none; align-items: center; gap: 6px; animation: fadeIn 0.15s ease;
     }
     @keyframes fadeIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+    /* v2.9.0: 最初の画面に商品が見えるように上部を小さく */
+    header { padding: 4px 8px; }
+    .header-top { flex-wrap: nowrap; margin-bottom: 0; gap: 4px; }
+    .title-box { min-width: 0; flex: 1 1 auto; }
+    .header-title { font-size: 0.95rem; overflow: hidden; }
+    #staff-name { display: block; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .header-actions { gap: 4px; flex: none; flex-wrap: nowrap; }
+    .btn-header { min-width: 44px; padding: 0 8px; justify-content: center; }
+    .filter-panel { padding: 6px 8px; gap: 6px; }
+    .search-row { gap: 6px; }
+    .btn-tool { flex: none; min-height: 44px; padding: 0 8px; font-size: 0.85rem; font-weight: bold; border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: #334155; cursor: pointer; white-space: nowrap; }
+    .btn-tool.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn-tool.on { background: var(--primary-light); }
+    .category-chips { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .chip-btn { flex: none; min-width: 44px; padding: 0 12px; }
+    .container { padding: 8px; }
+    .summary-card { padding: 2px 8px; margin-bottom: 8px; gap: 4px 12px; flex-wrap: wrap; justify-content: center; font-size: 0.8rem; color: var(--text-muted); }
+    .sum-val { display: inline; font-size: 0.95rem; }
+    .add-back { min-height: 44px; margin-bottom: 8px; }
+    .img-box { width: 60px; height: 60px; }
+    .product-card { padding: 8px 10px; gap: 8px; margin-bottom: 8px; }
+    .product-card.dup-id { border: 2px solid var(--danger); background: #fef2f2; }
+    /* v2.9.2: お知らせの置き場所は common.js が決める(フォーカスのある欄・ボタンと [data-toast-avoid] に重ねない) */
+    .dup-note { background: var(--danger-bg); color: #991b1b; border-radius: 6px; padding: 6px 8px; font-size: 0.85rem; font-weight: bold; }
   </style>
 </head>
 <body>
 
   <header>
     <div class="header-top">
-      <div class="header-title">
-        <span>🐠</span>
-        <span>川畑水産 在庫・生体管理</span>
-        <span class="admin-badge">社内専用</span>
+      <div class="title-box">
+        <div class="header-title"><span>🐠</span><span>在庫</span></div>
+        <span id="staff-name"></span>
       </div>
       <div class="header-actions">
-        <button type="button" class="btn-header" id="btn-issue-device-code" style="display:none; background:#0369a1; color:#fff;" title="出荷作業用の共有端末コードを発行">🔑 端末コード</button>
-        <a href="picking.html" class="btn-header" title="出荷ピッキング画面へ">📦 ピッキング</a>
-        <button type="button" class="btn-header refresh-btn" id="refresh-btn" onclick="fetchStockData(true)">
+        <a href="picking.html" class="btn-header" title="出荷ピッキング画面へ">出荷</a>
+        <a href="admin.html" class="btn-header" id="admin-link" style="display:none;">管理</a>
+        <button type="button" class="btn-header" id="btn-issue-device-code" style="display:none;" title="出荷作業用の共有端末コードを発行" aria-label="端末コード">🔑</button>
+        <button type="button" class="btn-header refresh-btn" id="refresh-btn" onclick="fetchStockData(true)" aria-label="更新" title="更新">
           <span class="spin-icon">🔄</span>
-          <span id="refresh-time-text">更新</span>
         </button>
-      </div>
-      <div class="staff-row" id="staff-info" style="display:none;">
-        <span id="staff-name"></span>
-        <button type="button" class="btn-header" id="staff-logout-btn">ログアウト</button>
+        <span id="staff-info" style="display:none;">
+          <button type="button" class="btn-header" id="staff-logout-btn" aria-label="ログアウト" title="ログアウト">🚪</button>
+        </span>
       </div>
     </div>
   </header>
-  <div class="tabs-bar">
-    <div class="nav-tabs">
-      <button type="button" class="tab-btn active" id="tab-btn-list" onclick="switchView('list')">📋 在庫一覧・増減 (<span id="total-items-badge">0</span>)</button>
-      <button type="button" class="tab-btn" id="tab-btn-add" onclick="switchView('add')">➕ 新規商品登録</button>
-    </div>
+  <div class="nav-tabs" style="display:none;">
+    <button type="button" class="tab-btn active" id="tab-btn-list" onclick="switchView('list')">📋 在庫一覧</button>
+    <button type="button" class="tab-btn" id="tab-btn-add" onclick="switchView('add')">➕ 新規商品登録</button>
   </div>
 
   <!-- ======================== ビュー1: 在庫一覧・増減 ======================== -->
   <div id="view-list">
     <div class="filter-panel">
       <div class="search-row">
-        <input type="text" class="search-input" id="search-input" placeholder="🔍 商品名・規格・IDで検索..." oninput="renderStockList()" autocomplete="off">
+        <input type="text" class="search-input" id="search-input" placeholder="🔍 商品名で検索" aria-label="商品名・規格・IDで検索" oninput="renderStockList()" autocomplete="off">
+        <button type="button" class="btn-tool" id="filter-toggle" onclick="toggleFilterMore()" aria-expanded="false">絞り込み▾</button>
+        <button type="button" class="btn-tool primary" id="btn-open-add" onclick="switchView('add')">＋新規</button>
       </div>
-      <div class="search-controls-row">
-        <select class="status-select" id="stock-sort-select" onchange="renderStockList()">
+      <div class="search-controls-row" id="filter-more" style="display:none;">
+        <select class="status-select" id="stock-sort-select" aria-label="並べ方" onchange="renderStockList()">
           <option value="stock_first">並び: 在庫あり優先 🟢</option>
           <option value="qty_desc">並び: 在庫数多い順 🔢</option>
           <option value="sheet_order">並び: シート登録順 📋</option>
         </select>
-        <select class="status-select" id="stock-status-filter" onchange="renderStockList()">
+        <select class="status-select" id="stock-status-filter" aria-label="表示する商品" onchange="renderStockList()">
           <option value="all">表示: すべて</option>
           <option value="in_stock">表示: 在庫ありのみ</option>
           <option value="out_of_stock">表示: 在庫切れのみ</option>
+          <option value="duplicate">表示: IDが重なる商品</option>
         </select>
       </div>
 
@@ -382,19 +408,11 @@
 
     <div class="container">
       <div class="summary-card">
-        <div>
-          <div class="sum-val" id="sum-total-species">–</div>
-          <div class="sum-label">登録生体・商品数</div>
-        </div>
-        <div>
-          <div class="sum-val" id="sum-total-stock">–</div>
-          <div class="sum-label">総在庫個体数</div>
-        </div>
-        <div>
-          <div class="sum-val" id="sum-out-of-stock" style="color:var(--danger);">–</div>
-          <div class="sum-label">売り切れ品目</div>
-        </div>
+        <span>商品 <b class="sum-val" id="sum-total-species">–</b><span id="total-items-badge" style="display:none;">0</span></span>
+        <span>在庫 <b class="sum-val" id="sum-total-stock">–</b></span>
+        <span>売り切れ <b class="sum-val" id="sum-out-of-stock" style="color:var(--danger);">–</b></span>
       </div>
+      <div id="dup-line"></div>
 
       <div id="product-list-container">
         <div class="empty-state">
@@ -407,7 +425,8 @@
 
   <!-- ======================== ビュー2: 新規商品登録 ======================== -->
   <div id="view-add" style="display: none;">
-    <div class="container" style="padding-top:16px;">
+    <div class="container" style="padding-top:8px;">
+      <button type="button" class="btn-tool add-back" onclick="switchView('list')">← 一覧へ戻る</button>
       <form class="form-card" id="add-product-form" onsubmit="handleCreateProduct(event)">
         <div class="form-title">
           <span>➕</span>
@@ -417,7 +436,7 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">カテゴリ<span class="req">*</span></label>
-            <select class="form-select" id="add-category" required>
+            <select class="form-select" id="add-category" aria-label="種類" required>
               <option value="魚">魚</option>
               <option value="サンゴ">サンゴ</option>
               <option value="シャコガイ">シャコガイ</option>
@@ -429,7 +448,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">限定公開区分<span class="desc">A/B/C許可</span></label>
-            <select class="form-select" id="add-tier">
+            <select class="form-select" id="add-tier" aria-label="限定の区分">
               <option value="NONE">通常商品 (全顧客公開)</option>
               <option value="A">【A限定】A許可顧客のみ</option>
               <option value="B">【B限定】B許可顧客のみ</option>
@@ -440,17 +459,17 @@
 
         <div class="form-group">
           <label class="form-label">商品名・生体名<span class="req">*</span></label>
-          <input type="text" class="form-input" id="add-name" placeholder="例: カクレクマノミ (ペア), スターポリプ" required>
+          <input type="text" class="form-input" id="add-name" aria-label="商品名" placeholder="例: カクレクマノミ (ペア), スターポリプ" required>
         </div>
 
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">サイズ / 規格</label>
-            <input type="text" class="form-input" id="add-size" placeholder="例: 4〜5cm前後, Mサイズ">
+            <input type="text" class="form-input" id="add-size" aria-label="サイズ" placeholder="例: 4〜5cm前後, Mサイズ">
           </div>
           <div class="form-group">
             <label class="form-label">初期個体数 (在庫)<span class="req">*</span></label>
-            <input type="number" class="form-input" id="add-stock" value="1" min="0" step="1" required>
+            <input type="number" class="form-input" id="add-stock" aria-label="在庫数" value="1" min="0" step="1" required>
           </div>
         </div>
 
@@ -462,11 +481,11 @@
                 <input type="checkbox" id="add-is-ask" onchange="toggleAddAsk(this.checked)" style="width:22px;height:22px;"> ASK
               </label>
             </div>
-            <input type="number" class="form-input" id="add-price" placeholder="例: 1500" min="0" step="1" required>
+            <input type="number" class="form-input" id="add-price" aria-label="単価（税抜）" placeholder="例: 1500" min="0" step="1" required>
           </div>
           <div class="form-group">
             <label class="form-label">容量 (vol)<span class="desc">1000vol=1箱</span></label>
-            <input type="number" class="form-input" id="add-vol" value="100" min="0" step="1">
+            <input type="number" class="form-input" id="add-vol" aria-label="容量（vol）" value="100" min="0" step="1">
           </div>
         </div>
 
@@ -512,7 +531,7 @@
   <!-- ======================== 編集・画像更新モーダル ======================== -->
   <div class="modal-overlay" id="edit-modal" style="display:none;" onclick="if(event.target===this) closeEditModal()">
     <div class="modal-card">
-      <div class="modal-title">
+      <div class="modal-title" data-toast-avoid>
         <span>✏️ 商品情報の編集</span>
         <button type="button" class="modal-close" onclick="closeEditModal()" aria-label="閉じる">✕</button>
       </div>
@@ -523,17 +542,17 @@
 
       <div class="form-group">
         <label class="form-label">商品名</label>
-        <input type="text" class="form-input" id="edit-name" required>
+        <input type="text" class="form-input" id="edit-name" aria-label="商品名" required>
       </div>
 
       <div class="form-row">
         <div class="form-group">
           <label class="form-label">サイズ / 規格</label>
-          <input type="text" class="form-input" id="edit-size">
+          <input type="text" class="form-input" id="edit-size" aria-label="サイズ">
         </div>
         <div class="form-group">
           <label class="form-label">現在庫数</label>
-          <input type="number" class="form-input" id="edit-stock" min="0" required>
+          <input type="number" class="form-input" id="edit-stock" aria-label="在庫数" min="0" required>
         </div>
       </div>
 
@@ -545,11 +564,11 @@
               <input type="checkbox" id="edit-is-ask" onchange="toggleEditAsk(this.checked)" style="width:22px;height:22px;"> ASK
             </label>
           </div>
-          <input type="number" class="form-input" id="edit-price" min="0">
+          <input type="number" class="form-input" id="edit-price" aria-label="単価（税抜）" min="0">
         </div>
         <div class="form-group">
           <label class="form-label">容量 (vol)</label>
-          <input type="number" class="form-input" id="edit-vol" min="0" placeholder="未設定">
+          <input type="number" class="form-input" id="edit-vol" aria-label="容量（vol）" min="0" placeholder="未設定">
         </div>
       </div>
 
@@ -562,7 +581,7 @@
         <input type="file" id="edit-image-file" accept="image/*" multiple style="display:none;" onchange="handleEditImagesSelected(event)">
         <input type="file" id="edit-image-camera" accept="image/*" capture="environment" style="display:none;" onchange="handleEditImagesSelected(event)">
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
-          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; min-height:44px; height:auto; background:#f0f9ff; border:1.5px solid #0284c7; color:#0284c7; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-file').click()">
+          <button type="button" class="btn-step" style="width:auto; padding:7px 12px; min-height:44px; height:auto; background:#f0f9ff; border:1.5px solid #0369a1; color:#0369a1; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-file').click()">
             📁 写真を追加
           </button>
           <button type="button" class="btn-step" style="width:auto; padding:7px 12px; min-height:44px; height:auto; background:#0284c7; border:none; color:#fff; font-weight:bold; font-size:0.82rem; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; gap:4px;" onclick="document.getElementById('edit-image-camera').click()">
@@ -581,7 +600,7 @@
   <!-- 写真ギャラリーモーダル -->
   <div class="modal-overlay" id="photo-gallery-modal" style="display:none;" onclick="if(event.target===this) closePhotoGalleryModal()">
     <div class="modal-card" style="max-width:440px; padding:16px; text-align:center;">
-      <div class="modal-title" style="margin-bottom:10px;">
+      <div class="modal-title" data-toast-avoid style="margin-bottom:10px;">
         <span id="gallery-modal-title">生体写真</span>
         <button type="button" class="modal-close" onclick="closePhotoGalleryModal()" aria-label="閉じる">✕</button>
       </div>
@@ -602,8 +621,13 @@
   <script>
     const GAS_API_URL = Kawabata.Config.GAS_API_URL;
     const TOAST_OFFSET = 56; // 下の固定フッターに重ねない
+    const toastBySame = new Map(); // 同じ文のお知らせは1枚にする
     function toast(msg, opts) {
-      return Kawabata.showToast(msg, Object.assign({ bottomOffset: TOAST_OFFSET }, opts || {}));
+      const old = toastBySame.get(msg);
+      if (old && old.close) { try { old.close(); } catch (e) {} }
+      const ref = Kawabata.showToast(msg, Object.assign({ bottomOffset: TOAST_OFFSET }, opts || {}));
+      toastBySame.set(msg, ref);
+      return ref;
     }
     // サーバーのエラー応答を画面の文言にする（message があればそれを優先。英語の例外文は出さない）
     function apiErrorText(result, fallback) {
@@ -630,6 +654,15 @@
       return ref;
     }
     function yen(n) { return '¥' + num(n).toLocaleString(); }
+    function toggleFilterMore() {
+      const el = document.getElementById('filter-more');
+      const open = el.style.display === 'none';
+      el.style.display = open ? 'flex' : 'none';
+      const b = document.getElementById('filter-toggle');
+      b.setAttribute('aria-expanded', String(open));
+      b.classList.toggle('on', open);
+      b.textContent = open ? '閉じる▴' : '絞り込み▾';
+    }
 
     let rawStockItems = [];
     let selectedCategory = "ALL";
@@ -678,12 +711,23 @@
         const st = Kawabata.currentStaff() || staffInfo;
         const nm = (st && st.name) || '';
         document.getElementById('staff-name').textContent = nm ? '👤 ' + nm : '';
-        document.getElementById('staff-info').style.display = 'flex';
+        document.getElementById('staff-info').style.display = 'inline-flex';
+        const admin = !!(st && (st.role === 'admin' || (Array.isArray(st.roles) && st.roles.indexOf('admin') >= 0)));
+        document.getElementById('admin-link').style.display = admin ? 'inline-flex' : 'none';
         const codeBtn = document.getElementById('btn-issue-device-code');
-        if (codeBtn) codeBtn.style.display = (st && st.role === 'admin') ? 'inline-flex' : 'none';
+        if (codeBtn) codeBtn.style.display = admin ? 'inline-flex' : 'none';
         appStarted = true;
         fetchStockData(true); // 取得中の重複は fetchInFlight で吸収
       });
+
+      // 管理画面の「今日」から来たときは、その絞り込みで開く
+      try {
+        const f = new URLSearchParams(location.search).get('filter');
+        if (f === 'out' || f === 'duplicate') {
+          document.getElementById('stock-status-filter').value = f === 'out' ? 'out_of_stock' : 'duplicate';
+          toggleFilterMore();
+        }
+      } catch (e) {}
 
       // クリップボードからの画像貼り付け（Ctrl+V）サポート
       window.addEventListener('paste', handleGlobalPaste);
@@ -732,10 +776,10 @@
 
           const now = new Date();
           const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-          document.getElementById('refresh-time-text').innerText = timeStr;
+          document.getElementById('sync-label').textContent = timeStr.replace(/:\d\d$/, '') + ' 時点';
         } else {
           console.error("API Error:", data && data.message);
-          showStockLoadError(apiErrorText(data, ''));
+          showStockLoadError(apiErrorText(data, ''), data && data.code);
         }
       } catch (err) {
         console.error("fetchStockData error:", err);
@@ -746,7 +790,11 @@
     }
 
     // 読み込み失敗: 一覧がまだ無いときは日本語の説明と［もう一度］ボタン、あるときはトーストだけ
-    function showStockLoadError(detail) {
+    function showStockLoadError(detail, code) {
+      if (code === 'FORBIDDEN' || code === 'NO_ROLE') {
+        document.getElementById('product-list-container').innerHTML = '<div class="empty-state"><div class="empty-icon">🔒</div><div style="font-weight:bold;">この画面を使う権限がありません。社長に確認してください</div></div>';
+        return;
+      }
       const base = '読み込めませんでした。電波を確認して［もう一度］を押してください';
       if (rawStockItems && rawStockItems.length > 0) {
         toast('在庫一覧を最新にできませんでした。電波を確認してください', { type: 'error', duration: 5000 });
@@ -804,6 +852,19 @@
         if (it._rawIndex === undefined) it._rawIndex = i;
       });
 
+      // 同じカテゴリ(シート)に同じIDが2行以上ある商品(客の一覧には1行目しか出ない)
+      const idCount = {};
+      rawStockItems.forEach(it => { if (it.id) { const k = it.category + '|' + it.id; idCount[k] = (idCount[k] || 0) + 1; } });
+      const isDup = it => !!(it.duplicate || it.duplicateId) || idCount[it.category + '|' + it.id] > 1;
+      const dups = rawStockItems.filter(isDup);
+      // 重なっているうち、お客様に出るのはシートの一番上の行だけ
+      const firstRow = {};
+      dups.forEach(it => { const k = it.category + '|' + it.id; if (firstRow[k] === undefined || num(it.rowNumber) < firstRow[k]) firstRow[k] = num(it.rowNumber); });
+      const isHiddenDup = it => isDup(it) && num(it.rowNumber) > firstRow[it.category + '|' + it.id];
+      document.getElementById('dup-line').innerHTML = dups.length
+        ? '<div class="dup-note" style="margin-bottom:8px;">⚠️ IDが重なっている商品があります: ' + dups.slice(0, 4).map(it => escapeHtml(it.name)).join('、') + (dups.length > 4 ? ' ほか' : '') + '。シートでIDを直してください</div>'
+        : '';
+
       let filtered = rawStockItems.slice();
 
       // カテゴリ絞り込み
@@ -816,6 +877,8 @@
         filtered = filtered.filter(it => (Number(it.stock) || 0) > 0);
       } else if (statusFilter === 'out_of_stock') {
         filtered = filtered.filter(it => (Number(it.stock) || 0) <= 0);
+      } else if (statusFilter === 'duplicate') {
+        filtered = filtered.filter(isDup);
       }
 
       // テキスト検索
@@ -905,7 +968,8 @@
         const imgCountBadge = imgList.length > 1 ? `<span class="img-count-badge">📷 ${imgList.length}</span>` : '';
 
         html += `
-          <div class="product-card ${isOut ? 'out-of-stock' : ''}" id="p-card-${rawIdx}">
+          <div class="product-card ${isOut ? 'out-of-stock' : ''} ${isDup(it) ? 'dup-id' : ''}" id="p-card-${rawIdx}">
+            ${isDup(it) ? `<div class="dup-note">${isHiddenDup(it) ? 'お客様の画面に出ていません。' : ''}IDが重なっています（ID: ${escapeHtml(it.id)}・${escapeHtml(it.rowNumber)}行目）</div>` : ''}
             <div class="card-top">
               <div class="img-box" onclick="openPhotoQuickModal(${rawIdx})" title="写真を確認 / 追加">
                 ${primaryImg ? `<img src="${escapeHtml(primaryImg)}" loading="lazy" alt="${escapeHtml(it.name)}">${imgCountBadge}` : `<div class="img-placeholder">🐟</div><span class="img-add-badge">＋写真</span>`}
@@ -1074,7 +1138,7 @@
           } else {
             stockToast(`${item.name} 在庫 ${prev} → ${now}`, {
               type: 'success', duration: 6000, actionLabel: '元に戻す',
-              onAction: () => undoStock(item.category, item.id, prev)
+              onAction: () => undoStock(item.category, item.id, prev, item.rowNumber)
             });
           }
         } else if (result && result.code === 'CONFLICT') {
@@ -1115,8 +1179,9 @@
     }
 
     // 「元に戻す」: previousStock へ。expectedStock は直前に成功した newStock（= item.serverStock）
-    function undoStock(category, id, prevStock) {
-      const item = rawStockItems.find(it => it.category === category && it.id === id);
+    function undoStock(category, id, prevStock, rowNumber) {
+      const item = rawStockItems.find(it => it.category === category && it.id === id && it.rowNumber === rowNumber) ||
+        rawStockItems.find(it => it.category === category && it.id === id);
       if (!item) {
         toast('商品が見つかりません。一覧を更新してください。', { type: 'error' });
         return;
@@ -1331,6 +1396,7 @@
       renderEditImagesPreview();
 
       document.getElementById('edit-modal').style.display = 'flex';
+      document.body.classList.add('input-open');
     }
 
     function closeEditModal() {
@@ -1340,6 +1406,7 @@
       if (c) c.value = '';
       editNewImages = [];
       document.getElementById('edit-modal').style.display = 'none';
+      document.body.classList.remove('input-open');
     }
 
     function toggleEditAsk(isAsk) {
@@ -1591,6 +1658,7 @@
       document.getElementById('gallery-modal-title').innerText = it.name;
       renderGalleryView();
       document.getElementById('photo-gallery-modal').style.display = 'flex';
+      document.body.classList.add('input-open');
     }
 
     function renderGalleryView() {
@@ -1624,6 +1692,7 @@
 
     function closePhotoGalleryModal() {
       document.getElementById('photo-gallery-modal').style.display = 'none';
+      document.body.classList.remove('input-open');
     }
 
     function escapeHtml(str) {

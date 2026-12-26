@@ -3,10 +3,12 @@
   川畑水産 システムファイル
   @file boat.html
   @title 船上注文集計（採集リクエスト連動）
-  @version 2.8.1
-  @lastModified 2026-12-13 12:00:00 JST
+  @version 2.9.2
+  @lastModified 2026-12-26 21:00:00 JST
   @modifiedBy Claude
-  @note v2.8.1: ログアウト・未ログインでは依頼一覧のキャッシュを消す/描画しない(ログイン済みで保存セッションがあるときだけ描画)、送信待ちは FORBIDDEN/NO_ROLE/SESSION_EXPIRED で捨てず「権限の確認が必要（社長に連絡）」で保管し再ログイン後に再送、［削除］は確認付き、オンライン時の文言から「電波復帰時」を外す。 旧 v2.8.0: 見本データは ?debug=1 のときだけ・架空値・赤帯、一覧の3状態(読み込み中/失敗/0件)、完了行をその場に残す、店舗一括完了の確認、見送り、取り消し帯を上部に、急ぎ表示と急ぎ順、5分ごとの自動更新、送信キューの拒否/回数上限/sentAt、状態バー14px、横向き対応、ログアウト、版更新のお知らせ。 v2.7.0: collect.html を統合（採集完了の入力は boat.html に一本化）。品目ごとのステータス（payload: requestId/id/rowNumber/status/clientTs/species）、stale は表示を現在値に合わせ not_found はキューから外してお知らせ、完了直後に6秒の「元に戻す」トースト、送信キューを1キュー(kawabata_collect_sync_queue_v1)に統一（旧collect・旧boatキューを起動時に統合、同一品目は新しいclientTsの1件）、起動時/online/30秒ごとに自動送信（二重送信防止・認証エラー時は保持）、onclick文字列埋め込みを data-* 委譲に変更しescapeHtml漏れを解消、タップ領域48px以上、本番モードで見本データを出さない/検証用リセットはモック時のみ表示、initStaffAuthコールバック二重呼び出し対策。 セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
+  @note v2.9.2: 「新着」「急ぎ」は店名の行の外(店名が縦に折れない)、文字は13px以上・備考と規格は14px、店舗別の電話リンクは高さ44px、文字を大きくしても下のバーがはみ出さない、完了した行を薄くしない、検索欄に読み上げ用の名前。 旧 v2.9.1: 状態の更新に itemKey を送る、自分の既読より新しい依頼に「新着」の印、権限が無いときの帯は1本、圏外ではログイン画面を出さず上の帯だけ、小さい画面でも［あとでログイン］が切れない、環境に合わせて本番/テストのデータ、横向きでも依頼2件。
+  旧 v2.9.0: ログインが切れても依頼一覧は消さない(消すのは自分のログアウトだけ)、期限切れの保留は［ログイン］、完了・見送り・店舗全件は2秒以内の同じボタンでの取り消しを受けない、新着件数、上部を小さく(絞り込みは折りたたみ、上の切替は廃止)、管理者に［管理］。
+  旧 v2.8.1: ログアウト・未ログインでは依頼一覧のキャッシュを消す/描画しない(ログイン済みで保存セッションがあるときだけ描画)、送信待ちは FORBIDDEN/NO_ROLE/SESSION_EXPIRED で捨てず「権限の確認が必要（社長に連絡）」で保管し再ログイン後に再送、［削除］は確認付き、オンライン時の文言から「電波復帰時」を外す。 旧 v2.8.0: 見本データは ?debug=1 のときだけ・架空値・赤帯、一覧の3状態(読み込み中/失敗/0件)、完了行をその場に残す、店舗一括完了の確認、見送り、取り消し帯を上部に、急ぎ表示と急ぎ順、5分ごとの自動更新、送信キューの拒否/回数上限/sentAt、状態バー14px、横向き対応、ログアウト、版更新のお知らせ。 v2.7.0: collect.html を統合（採集完了の入力は boat.html に一本化）。品目ごとのステータス（payload: requestId/id/rowNumber/status/clientTs/species）、stale は表示を現在値に合わせ not_found はキューから外してお知らせ、完了直後に6秒の「元に戻す」トースト、送信キューを1キュー(kawabata_collect_sync_queue_v1)に統一（旧collect・旧boatキューを起動時に統合、同一品目は新しいclientTsの1件）、起動時/online/30秒ごとに自動送信（二重送信防止・認証エラー時は保持）、onclick文字列埋め込みを data-* 委譲に変更しescapeHtml漏れを解消、タップ領域48px以上、本番モードで見本データを出さない/検証用リセットはモック時のみ表示、initStaffAuthコールバック二重呼び出し対策。 セキュリティ刷新: PWA Service Worker / スタッフセッション認可 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -20,7 +22,7 @@
   <link rel="apple-touch-icon" href="assets/icons/icon-180.png">
   <meta name="theme-color" content="#005bac">
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.1"></script>
+  <script src="assets/common.js?v=2.9.2"></script>
   <style>
     /* ========================================================
        カラーパレット・テーマ変数
@@ -142,7 +144,7 @@
     }
 
     .tag-outdoor {
-      font-size: 0.7rem;
+      font-size:13px;
       font-weight: 800;
       background: var(--accent);
       color: #000;
@@ -296,7 +298,7 @@
     }
 
     .metric-label {
-      font-size: 0.72rem;
+      font-size:13px;
       font-weight: 800;
       color: var(--text-sub);
       margin-bottom: 2px;
@@ -327,7 +329,7 @@
     }
 
     .metric-unit {
-      font-size: 0.75rem;
+      font-size:13px;
       font-weight: 700;
       color: var(--text-sub);
       margin-left: 2px;
@@ -645,7 +647,7 @@
 
     .prod-category-tag {
       display: inline-block;
-      font-size: 0.7rem;
+      font-size:13px;
       font-weight: 800;
       color: var(--primary);
       background: rgba(56, 189, 248, 0.15);
@@ -679,7 +681,7 @@
     }
 
     .prod-sub-meta {
-      font-size: 0.78rem;
+      font-size:13px;
       font-weight: 700;
       color: var(--text-sub);
       margin-top: 4px;
@@ -763,7 +765,7 @@
     }
 
     .breakdown-header-title {
-      font-size: 0.78rem;
+      font-size:13px;
       font-weight: 800;
       color: var(--text-sub);
       margin-bottom: 8px;
@@ -832,7 +834,7 @@
     }
 
     .breakdown-store-meta {
-      font-size: 0.76rem;
+      font-size:13px;
       color: var(--text-sub);
       margin-top: 2px;
       display: flex;
@@ -849,7 +851,7 @@
     .btn-item-toggle {
       padding: 8px 12px;
       border-radius: 8px;
-      font-size: 0.8rem;
+      font-size:13px;
       font-weight: 900;
       cursor: pointer;
       border: 1.5px solid var(--border);
@@ -946,7 +948,7 @@
     }
 
     .store-meta-line {
-      font-size: 0.78rem;
+      font-size:13px;
       color: var(--text-sub);
       margin-top: 3px;
       display: flex;
@@ -1078,7 +1080,7 @@
       border: 1px solid var(--accent);
       border-radius: 6px;
       padding: 6px 10px;
-      font-size: 0.78rem;
+      font-size:13px;
       font-weight: 800;
       color: var(--accent);
       margin-top: 6px;
@@ -1342,14 +1344,14 @@
     .deadline-text.urgent { color: #f87171; }
     body.sunlight-mode .deadline-text.urgent { color: #b91c1c; }
 
-    .breakdown-alias { font-size: 0.8rem; color: var(--text-sub); font-weight: 700; overflow-wrap: anywhere; }
+    .breakdown-alias { font-size:13px; color: var(--text-sub); font-weight: 700; overflow-wrap: anywhere; }
     .breakdown-store-name span:nth-child(2), .store-main-title span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
     .item-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
     .btn-item-toggle.done { white-space: normal; max-width: 9.5em; line-height: 1.25; text-align: center; }
     .btn-item-skip {
       min-height: var(--touch-min); min-width: 88px; padding: 6px 12px; border-radius: 8px;
       background: transparent; color: var(--text-sub); border: 1.5px dashed var(--text-sub);
-      font-weight: 800; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
+      font-weight: 800; font-size:13px; cursor: pointer; white-space: nowrap;
     }
     .btn-item-skip.skipped { border-style: solid; white-space: normal; max-width: 9.5em; line-height: 1.25; }
     body.sunlight-mode .btn-item-skip { color: #000; border-color: #000; }
@@ -1389,6 +1391,91 @@
       .search-row { margin-bottom: 6px; }
     }
 
+    /* v2.9.0: 上部を小さく(小さい画面でも依頼が2件以上見える) */
+    .header-main { padding: 4px 6px; gap: 2px; }
+    .brand-box { gap: 4px; overflow: hidden; }
+    .brand-title { font-size: 0.95rem; gap: 3px; letter-spacing: 0; }
+    .header-actions { gap: 2px; }
+    .btn-header-action { min-width: 44px; min-height: 44px; padding: 4px 6px; text-decoration: none; }
+    #admin-link { font-size: 0.85rem; }
+    .new-badge { font-size:13px; font-weight: 900; background: #dc2626; color: #fff; border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+    .new-badge[hidden] { display: none; }
+    @media (max-width: 400px) { .brand-icon { display: none; } }
+    .status-sub-bar { padding: 1px 8px 3px; font-size: 13px; }
+    #data-source-pill { padding: 0; margin: 0; }
+    body:not(.mock-mode):not(.debug-mode) .source-part { display: none; }
+    .view-tabs-container { display: none !important; }
+    .summary-metrics-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; padding: 3px 8px; }
+    .summary-metrics-bar .metric-card { border: 0; box-shadow: none; background: transparent; padding: 0; display: flex; align-items: baseline; gap: 4px; }
+    body.sunlight-mode .summary-metrics-bar .metric-card { border: 0; box-shadow: none; background: transparent; }
+    .summary-metrics-bar .metric-label { margin: 0; font-size:13px; }
+    .summary-metrics-bar .metric-value { font-size: 1.05rem; }
+    .control-panel { padding: 0 8px 6px; }
+    .filter-more[hidden] { display: none; }
+    .filter-more { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+    .filter-more .search-row { margin-bottom: 0; }
+    .tool-btns-row { justify-content: space-between; flex-wrap: nowrap; }
+    .main-container { padding: 0 8px; }
+    .product-card-header { padding: 8px 10px; }
+    .prod-total-count { font-size: 1.6rem; }
+    .product-group-card { margin-bottom: 8px; }
+    /* 完了・見送りのボタンは、状態が変わっても大きさと位置が変わらない(空きは .btn-ph) */
+    .item-actions { gap: 12px; }
+    .store-item-actions { gap: 8px; }
+    .item-actions .btn-item-toggle, .item-actions .btn-item-skip, .item-actions .btn-ph { width: 8.2em; height: 52px; font-size: 15px; white-space: normal; line-height: 1.2; text-align: center; max-width: none; padding: 2px 4px; justify-content: center; }
+    .store-item-actions .btn-item-toggle, .store-item-actions .btn-item-skip, .store-item-actions .btn-ph { width: 96px; min-width: 0; height: 52px; font-size: 15px; white-space: normal; line-height: 1.2; text-align: center; max-width: none; padding: 2px 4px; justify-content: center; }
+    .btn-ph { display: inline-block; flex: none; }
+    .store-item-actions { max-width: 100%; }
+    .store-item-row { flex-wrap: wrap; }
+    .store-item-row > div:first-child { flex-basis: 130px !important; }
+    .store-item-actions { margin-left: auto; }
+    body.has-list #kawabata-login-card, body.has-list #kawabata-login-band { display: none !important; }
+    .auth-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #92400e; color: #fff; font-size: 14px; font-weight: 800; padding: 4px 10px; }
+    .auth-bar[hidden] { display: none; }
+    .auth-bar button, .pb-login { min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: #fff; color: #92400e; font-weight: 900; white-space: nowrap; cursor: pointer; }
+
+    .row-new { display:inline-block; font-size:13px; font-weight:900; background:#dc2626; color:#fff; border-radius:999px; padding:1px 7px; margin-left:4px; white-space:nowrap; vertical-align:middle; }
+    /* v2.9.2: 「新着」「急ぎ」は店名の行の外(店名の下)。店名は残りの幅を全部使い、縦に1文字ずつ折れない */
+    .breakdown-store-name .bd-name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    .bd-badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
+    .bd-badges .row-new { margin-left: 0; }
+    .item-actions { width: min(123px, 38%); }
+    .item-actions .btn-item-toggle, .item-actions .btn-item-skip, .item-actions .btn-ph { width: 100%; }
+    .breakdown-store-meta { font-size: 14px; }
+    .bd-notes { font-size: 14px; color: var(--accent); font-weight: 800; margin-top: 2px; overflow-wrap: anywhere; }
+    /* 電話のリンクは濡れた指でも押せる高さ(44px) */
+    .store-phone-link { min-height: 44px; padding: 0 6px; margin-left: -6px; }
+    /* 文字を大きくしても下のバーが画面の外へはみ出さない(タブの文字は折り返す) */
+    .bottom-tab-switch { min-width: 0; }
+    .bottom-tab-btn { white-space: normal; min-width: 0; padding: 8px 4px; line-height: 1.15; }
+    .bottom-action-btn { flex: none; padding: 10px; }
+    .fixed-bottom-bar { gap: 6px; padding: 8px 8px; }
+    /* 完了した行も日なたで読めるよう、全体を薄くしない(完了は ✅・緑の枠・取り消し線で分かる)。完了ボタンは濃い緑 */
+    .product-group-card.completed, .breakdown-store-row.completed, .store-order-card.completed, .store-item-row.completed { opacity: 1; }
+    .btn-item-toggle.done { background: #047857; border-color: #047857; color: #fff; }
+    /* 圏外でログイン画面を出さないので、小さい画面でもログイン画面の下まで見えるように詰める(共通の見た目より優先) */
+    @media (max-height: 620px) {
+      body #kawabata-staff-auth-modal { padding: 6px; }
+      body #kawabata-staff-auth-modal .kawabata-auth-card { padding: 10px 14px; }
+      body #kawabata-staff-auth-modal .kawabata-auth-card > div:first-child { display: none; }
+      body #kawabata-staff-auth-modal .kawabata-auth-sub { margin-bottom: 8px; }
+      body #kawabata-staff-auth-modal .kawabata-auth-btn-line { margin-bottom: 8px; padding: 10px; }
+      body #kawabata-staff-auth-modal .kawabata-auth-divider { margin-bottom: 8px; }
+      body #kawabata-staff-auth-modal .kawabata-code-input { padding: 8px; margin-bottom: 6px; }
+      body #kawabata-staff-auth-modal .kawabata-auth-btn-later { margin-top: 8px; }
+    }
+
+    /* 横向き: 集計の行を隠し、依頼を2列にして2件が見えるようにする */
+    @media (max-height: 480px) and (min-width: 500px) {
+      .summary-metrics-bar { display: none; }
+      .status-sub-bar { padding: 0 8px 1px; }
+      .control-panel { padding: 4px 8px; }
+      #product-list-container { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: start; }
+      #product-list-container > :not(.product-group-card), #product-list-container > .product-group-card.expanded { grid-column: 1 / -1; }
+      #product-list-container > .product-group-card { margin-bottom: 0; }
+      .product-card-header { padding: 6px 8px; }
+    }
+
     /* 回転アニメーション */
     .spin {
       animation: spin-anim 0.8s linear infinite;
@@ -1412,12 +1499,13 @@
         <span class="brand-icon">🎣</span>
         <div>
           <div class="brand-title">
-            船上注文集計
-            <span class="tag-outdoor">採集リクエスト連動</span>
+            洋上採集
+            <span class="new-badge" id="new-badge" hidden></span>
           </div>
         </div>
       </div>
       <div class="header-actions">
+        <a href="admin.html" class="btn-header-action" id="admin-link" style="display:none;">管理</a>
         <!-- ☀️ 直射日光・高コントラスト切替ボタン -->
         <button type="button" class="btn-header-action btn-sunlight" id="sunlight-btn" onclick="toggleSunlightMode()" title="直射日光・屋外高コントラスト表示切替" aria-label="屋外モード切替">
           <span id="sunlight-icon">☀️</span>
@@ -1438,9 +1526,9 @@
     <div class="status-sub-bar">
       <div class="net-pill">
         <span class="net-dot" id="net-dot"></span>
-        <span id="net-text">オンライン</span>
-        <span style="opacity:0.6; margin:0 4px;">|</span>
-        <span id="data-source-pill">🌐 本番シート連動中</span>
+        <span id="net-text">つながっています</span>
+        <span class="source-part" style="opacity:0.6; margin:0 4px;">|</span>
+        <span class="source-part" id="data-source-pill">本番のデータ</span>
       </div>
       <div id="last-updated-text">最終更新: 取得中...</div>
     </div>
@@ -1452,6 +1540,8 @@
 
     <!-- 送れなかった記録の通知 -->
     <div id="problem-bar" class="problem-bar hidden"></div>
+
+    <div id="auth-bar" class="auth-bar" hidden><span>ログインが切れています（前に読んだ一覧を表示中）</span><button type="button" data-act="login">ログイン</button></div>
 
     <!-- 取り消しの帯（直下に重ねて表示） -->
     <div id="undo-bar" class="undo-bar" hidden>
@@ -1491,26 +1581,29 @@
     <!-- ビュー切り替えタブ（商品別 ⇄ 店舗別） -->
     <div class="view-tabs-container">
       <button type="button" class="view-tab-btn active" id="tab-btn-product" onclick="switchView('product')">
-        <span>🐟 魚種別集計 (<span id="badge-product-count">0</span>)</span>
+        <span>🐟 魚種別集計</span>
       </button>
       <button type="button" class="view-tab-btn" id="tab-btn-store" onclick="switchView('store')">
-        <span>🏢 店舗別 (<span id="badge-store-count">0</span>)</span>
+        <span>🏢 店舗別</span>
       </button>
     </div>
 
-    <!-- 検索バー -->
-    <div class="search-row">
-      <span class="search-icon">🔍</span>
-      <input type="text" class="search-input" id="search-input" placeholder="魚種名・店舗名・サイズ・備考で絞り込み..." oninput="handleSearchInput()">
-      <button type="button" class="search-clear-btn" id="search-clear-btn" onclick="clearSearch()">✕</button>
-    </div>
-
-    <!-- カテゴリチップ＆ソートツールバー -->
-    <div class="sub-tools-row">
+    <div id="filter-more" class="filter-more" hidden>
+      <!-- 検索バー -->
+      <div class="search-row">
+        <span class="search-icon">🔍</span>
+        <input type="text" class="search-input" id="search-input" aria-label="魚種名・店舗名で絞り込み" placeholder="魚種名・店舗名で絞り込み" oninput="handleSearchInput()">
+        <button type="button" class="search-clear-btn" id="search-clear-btn" onclick="clearSearch()">✕</button>
+      </div>
       <div class="filter-chips-row" id="category-chips-container">
         <!-- 動的生成 -->
       </div>
+    </div>
+
+    <!-- 絞り込み＆ソートツールバー -->
+    <div class="sub-tools-row">
       <div class="tool-btns-row">
+        <button type="button" class="tool-btn" id="filter-toggle" data-act="filter" aria-expanded="false">絞り込み▾</button>
         <button type="button" class="tool-btn" id="sort-toggle-btn" onclick="toggleSortOrder()">
           <span id="sort-icon">⬇</span>
           <span id="sort-label">多い順</span>
@@ -1547,14 +1640,14 @@
   <div class="fixed-bottom-bar">
     <div class="bottom-tab-switch">
       <button type="button" class="bottom-tab-btn active" id="bottom-tab-prod" onclick="switchView('product')">
-        🐟 魚種別
+        🐟 魚種別 (<span id="badge-product-count">–</span>)
       </button>
       <button type="button" class="bottom-tab-btn" id="bottom-tab-store" onclick="switchView('store')">
-        🏢 店舗別
+        🏢 店舗別 (<span id="badge-store-count">–</span>)
       </button>
     </div>
     <button type="button" class="bottom-action-btn" onclick="window.scrollTo({top:0, behavior:'smooth'})">
-      ⬆ 上部
+      ⬆<span class="sr-label" style="position:absolute;width:1px;height:1px;overflow:hidden;">上部</span>
     </button>
     <button type="button" class="bottom-action-btn debug-only" id="debug-switch-btn" onclick="toggleDataSourceModal()" title="検証用：見本データと本番の切替">
       🧪 見本切替
@@ -1596,6 +1689,12 @@
     const STATUS_DONE = '採集完了';
     const STATUS_UNDONE = '未対応';
     const STATUS_SKIP = '見送り';
+    const STORAGE_KEY_SEEN = "kawabata_boat_seen_at"; // 採集リクエストを最後に見た時刻(ms)
+    const SAME_TAP_MS = 2000;       // 完了・見送りの直後は、同じボタンでの取り消しを受けない
+    const recentDone = new Map();   // 品目ID・店舗キー -> 完了/見送りにした時刻
+    let seenNewTotal = 0;           // この画面を開いてから既読にした新着
+    let unseenNew = 0;              // 既読にできていない新着
+    const newIds = new Set();       // この画面で「新着」の印を付ける依頼(品目)
     const STORAGE_KEY_REJECTED = "kawabata_boat_rejected_v1"; // サーバーが受け付けなかった記録（通知用）
     const SYNC_INTERVAL_MS = 30000;
     const AUTO_REFRESH_MS = 5 * 60 * 1000; // オンライン時、5分ごとに一覧を取り直す
@@ -1700,6 +1799,8 @@
       // 5. タップ操作（イベント委譲：再描画しても二重登録されない）
       setupClickDelegation();
 
+      setupOfflineLoginGuard();
+
       // 6. ネットワーク監視＆オフライン送信キュー（旧キューの統合もここで行う）
       getSyncQueue();
       setupNetworkMonitor();
@@ -1712,6 +1813,7 @@
       updateProblemBar();
       setupAutoRefresh();
       setInterval(dropRequestsIfLoggedOut, 3000);
+      updateAuthUI();
       setupSwUpdateNotice();
 
       // 最終更新表示
@@ -1726,7 +1828,25 @@
       Kawabata.initStaffAuth('boat', onStaffReady);
     });
 
+    // 圏外では LINE ログインできないので、前に読んだ一覧があるときは全画面のログインを出さず、上の帯だけにする
+    function setupOfflineLoginGuard() {
+      const check = () => {
+        const m = document.getElementById('kawabata-staff-auth-modal');
+        if (!m || m.style.display === 'none' || navigator.onLine || requestsData.length === 0 || hasStaffSession()) return;
+        const later = document.getElementById('btn-staff-login-later');
+        if (later) later.click();
+        updateAuthUI();
+      };
+      new MutationObserver(check).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+      window.addEventListener('offline', check);
+      check();
+    }
+
     async function onStaffReady(staffInfo) {
+      const u = Kawabata.currentStaff() || staffInfo || {};
+      const admin = u.role === 'admin' || (Array.isArray(u.roles) && u.roles.indexOf('admin') >= 0);
+      document.getElementById('admin-link').style.display = admin ? 'inline-flex' : 'none';
+      updateAuthUI();
       if (dataSource !== 'live') return;
       authBlocked = false;
       if (navigator.onLine) await processSyncQueue('auth');
@@ -1742,7 +1862,7 @@
       o.rowNumber = Number(o.rowNumber) || 0;
       o.updatedAt = Number(o.updatedAt) || 0;
       o.status = (o.status && o.status !== '新規受付') ? o.status : STATUS_UNDONE;
-      ['id', 'requestId', 'storeName', 'species', 'category', 'size', 'unit', 'phone', 'date', 'notes', 'deadline'].forEach(k => {
+      ['id', 'itemKey', 'requestId', 'storeName', 'species', 'category', 'size', 'unit', 'phone', 'date', 'notes', 'deadline'].forEach(k => {
         o[k] = (o[k] === null || o[k] === undefined) ? '' : String(o[k]);
       });
       return o;
@@ -1756,15 +1876,27 @@
       try { localStorage.removeItem(STORAGE_KEY_REQUESTS); } catch (e) {}
       requestsData = [];
     }
-    // ログイン中だった端末でセッションが無効になった（トークンが消えた）ら、表示中の一覧も消す
+    // ログインが切れても一覧は残す(沖で見られなくならないように)。
+    // ほかの画面で自分でログアウトした(保存ごと消えた)ときだけ、表示中の一覧も消す
     function dropRequestsIfLoggedOut() {
-      if (dataSource === 'live' && !hasStaffSession() && requestsData.length > 0) {
-        wipeRequestCache();
+      let saved = null;
+      try { saved = localStorage.getItem(STORAGE_KEY_REQUESTS); } catch (e) {}
+      if (dataSource === 'live' && !hasStaffSession() && saved === null && requestsData.length > 0) {
+        requestsData = [];
         fetchState = 'error';
         fetchErrorMsg = 'ログインが必要です。ログインしてから［もう一度］を押してください。';
         renderCategoryChips();
         renderAll();
       }
+      updateAuthUI();
+    }
+    function updateAuthUI() {
+      const bar = document.getElementById('auth-bar');
+      if (!bar) return;
+      // 前に読んだ一覧があるときは「ログインすると一覧が出ます」の案内は出さない(下の帯で足りる)
+      document.body.classList.toggle('has-list', requestsData.length > 0);
+      const expiredHeld = getHeldQueue().some(q => q.held === 'SESSION_EXPIRED' || q.held === 'AUTH_REQUIRED');
+      bar.hidden = !(dataSource === 'live' && !hasStaffSession() && requestsData.length > 0 && !expiredHeld);
     }
     function loadRequestsFromCache() {
       // 見本データは保存せず、毎回その場で作る（「記録は保存されません」）
@@ -1772,9 +1904,7 @@
         requestsData = JSON.parse(JSON.stringify(DEFAULT_MOCK_REQUESTS)).map(normalizeRequestItem);
         return;
       }
-      // 未ログイン(ログアウト後・セッション無効後)では前回の依頼一覧(依頼者名・電話・備考)を描画しない。
-      // 描画するのは、保存済みのセッションがあるとき（オフラインで直前までログインしていた場合も含む）だけ
-      if (!hasStaffSession()) { wipeRequestCache(); return; }
+      // 自分でログアウトしたときは保存ごと消えている。残っているのは、ログイン中か、期限が切れただけのとき
       try {
         const raw = localStorage.getItem(STORAGE_KEY_REQUESTS);
         requestsData = raw ? JSON.parse(raw).map(normalizeRequestItem) : [];
@@ -1809,12 +1939,12 @@
       function updateStatus() {
         if (navigator.onLine) {
           netDot.className = 'net-dot';
-          netText.innerText = 'オンライン';
+          netText.innerText = 'つながっています';
           processSyncQueue('online');
           if (fetchState === 'error' && dataSource === 'live') fetchRequests(true);
         } else {
           netDot.className = 'net-dot offline';
-          netText.innerText = 'オフライン(圏外キャッシュ)';
+          netText.innerText = '圏外（前に読んだ一覧を表示中）';
           showToast('📡 電波圏外：記録は端末に保存され、電波が戻ると自動送信します');
         }
         updateQueueBanner();
@@ -1870,6 +2000,7 @@
       const id = String(q.id);
       return {
         id: id,
+        itemKey: q.itemKey ? String(q.itemKey) : '',
         requestId: q.requestId ? String(q.requestId) : id.replace(/-\d+$/, ''),
         rowNumber: Number(q.rowNumber) || 0,
         status: String(q.status || STATUS_UNDONE),
@@ -1988,11 +2119,14 @@
       const banner = document.getElementById('offline-queue-banner');
       const text = document.getElementById('offline-queue-text');
       const queue = getPendingQueue();
-      if (queue.length > 0) {
+      const justTapped = navigator.onLine && !authBlocked && queue.length > 0 &&
+        queue.every(q => !q.held && !q.tries && Date.now() - q.clientTs < 2500);
+      if (justTapped) setTimeout(updateQueueBanner, 2600);
+      // 期限切れ・権限なしで保管中のものは、上の帯だけで知らせる(帯を2本にしない)
+      const anyHeld = queue.some(q => q.held);
+      if (queue.length > 0 && !justTapped && !anyHeld) {
         banner.classList.remove('hidden');
-        if (getHeldQueue().length > 0) {
-          text.innerText = `🔐 未送信 ${queue.length}件は端末に保管中（再ログイン後に送り直します）`;
-        } else if (authBlocked) {
+        if (authBlocked) {
           text.innerText = `🔐 ログインが必要です：未送信 ${queue.length}件は端末に保管中`;
         } else if (isSyncing && navigator.onLine) {
           text.innerText = `⏳ 送信中: ${queue.length}件`;
@@ -2015,7 +2149,12 @@
       const dead = getSyncQueue().filter(q => q.dead);
       const held = getHeldQueue();
       let html = '';
-      if (held.length > 0) {
+      const expired = held.filter(q => q.held === 'SESSION_EXPIRED' || q.held === 'AUTH_REQUIRED');
+      const denied = held.filter(q => expired.indexOf(q) < 0);
+      if (expired.length > 0) {
+        html += `<div class="pb-row"><span class="pb-text">ログインし直すと送ります（未送信 ${expired.length}件）</span><button type="button" class="pb-login" data-act="login">ログイン</button></div>`;
+      }
+      if (denied.length > 0) {
         html += `<div class="pb-row"><span class="pb-text">権限の確認が必要です（社長に連絡）。権限が直ったら［もう一度］を押してください。</span><button type="button" data-act="retry-held">もう一度</button><button type="button" data-act="drop-held">削除</button></div>`;
       }
       if (rejected.length > 0) {
@@ -2028,6 +2167,7 @@
       }
       bar.innerHTML = html;
       bar.classList.toggle('hidden', html === '');
+      updateAuthUI();
     }
 
     function isAuthError(res) {
@@ -2070,7 +2210,8 @@
 
           for (const item of todo) {
             attempted.set(item.id, item.clientTs);
-            const local = requestsData.find(r => r.id === item.id);
+            // 品目が入れ替わっていたら、番号ではなく中身のキー(itemKey)で同じ品目を探す
+            const local = item.itemKey ? requestsData.find(r => r.requestId === item.requestId && r.itemKey === item.itemKey) : requestsData.find(r => r.id === item.id);
             const payload = {
               requestId: item.requestId,
               id: item.id,
@@ -2080,6 +2221,7 @@
               sentAt: Date.now(),
               species: item.species || (local && local.species) || ''
             };
+            if (item.itemKey) payload.itemKey = item.itemKey;
 
             let res;
             try {
@@ -2224,7 +2366,7 @@
         if (data && data.requests && Array.isArray(data.requests)) {
           // 端末で行った操作（未送信キュー＋直近の操作）が、サーバーの値より新しければ端末側を優先する
           const pending = new Map();
-          getSyncQueue().forEach(q => pending.set(q.id, { status: q.status, clientTs: q.clientTs }));
+          getSyncQueue().forEach(q => pending.set(q.id, { status: q.status, clientTs: q.clientTs, itemKey: q.itemKey, requestId: q.requestId }));
           localOps.forEach((op, id) => {
             const cur = pending.get(id);
             if (!cur || op.clientTs >= cur.clientTs) pending.set(id, op);
@@ -2234,10 +2376,15 @@
           requestsData = data.requests.map((item, idx) => {
             const id = item.id || `${item.requestId || 'REQ'}-${idx + 1}`;
             const serverTs = Number(item.updatedAt) || 0;
-            const op = pending.get(id);
-            const useLocal = op && op.clientTs >= serverTs;
+            let op = pending.get(id);
+            // 端末の操作は、同じ中身の品目にだけ重ねる(シートで品目が入れ替わっても別の品に付けない)
+            if (op && op.itemKey && item.itemKey && op.itemKey !== item.itemKey) op = null;
+            if (!op && item.itemKey) pending.forEach(o => { if (o.itemKey === item.itemKey && o.requestId === String(item.requestId || '')) op = o; });
+            const useLocal = !!op && op.clientTs >= serverTs;
+            if (isNewRequest(item, data)) newIds.add(id);
             return normalizeRequestItem({
               id: id,
+              itemKey: item.itemKey || '',
               requestId: item.requestId || '',
               rowNumber: item.rowNumber || 0,
               date: item.date || '本日',
@@ -2261,6 +2408,7 @@
           lastFetchAt = Date.now();
           saveRequestsToCache();
           updateLastSyncTime();
+          noteNewRequests(data);
           // 裏の取得で内容が同じなら再描画しない（タップ中のボタンを作り直さない）
           if (!(auto && wasOk && JSON.stringify(requestsData) === before)) {
             renderCategoryChips();
@@ -2268,8 +2416,10 @@
           }
           if (!silent) showToast(`✅ 採集リクエストシートから${requestsData.length}件を受信しました`);
         } else if (isAuthError(data)) {
-          if (!hasStaffSession()) wipeRequestCache();
-          fail('ログインが必要です。ログインしてから［もう一度］を押してください。');
+          fail('ログインが必要です。ログインしてから［もう一度］を押してください。'); // 一覧は消さない
+          updateAuthUI();
+        } else if (data && (data.code === 'FORBIDDEN' || data.code === 'NO_ROLE')) {
+          fail('この画面を使う権限がありません。社長に確認してください');
         } else {
           fail((data && data.message && /[ぁ-んァ-ヶ一-龠]/.test(data.message)) ? data.message : '依頼の一覧を読み込めませんでした。しばらくしてからもう一度お試しください。');
         }
@@ -2280,6 +2430,31 @@
         isFetching = false;
         refreshIcon.classList.remove('spin');
       }
+    }
+
+    // 新着(未確認)の件数を見出しに出し、一覧を開いたことを端末とサーバーに記録する
+    function noteNewRequests(data) {
+      const n = Number(data.requestsNew !== undefined ? data.requestsNew : data.newCount) || 0;
+      unseenNew = n;
+      paintNewBadge();
+      if (document.hidden) return;
+      const seenAt = Date.now();
+      try { localStorage.setItem(STORAGE_KEY_SEEN, String(seenAt)); } catch (e) {}
+      if (n <= 0) return;
+      Kawabata.apiCall('markRequestsSeen', { seenAt: seenAt }, { auth: 'staff', silentAuth: true }).then(r => {
+        if (r && r.status === 'success') { seenNewTotal += n; unseenNew = 0; paintNewBadge(); }
+      }).catch(() => {});
+    }
+    // 自分の既読時刻より新しい依頼か
+    function isNewRequest(item, data) {
+      return item.isNew === true;
+    }
+    function newBadge(id) { return newIds.has(id) ? '<span class="row-new">新着</span>' : ''; }
+    function paintNewBadge() {
+      const el = document.getElementById('new-badge');
+      const n = seenNewTotal + unseenNew;
+      el.hidden = n <= 0;
+      el.textContent = '新着 ' + n;
     }
 
     // ==========================================
@@ -2297,13 +2472,14 @@
       const ts = nextClientTs();
       item.status = newStatus;
       item.updatedAt = ts;
-      localOps.set(item.id, { status: newStatus, clientTs: ts });
+      localOps.set(item.id, { status: newStatus, clientTs: ts, itemKey: item.itemKey, requestId: item.requestId });
       // 完了・見送りにした行は、画面を切り替えるまでその場に残す（下の行が指の下に上がってこない）
       if (newStatus === STATUS_UNDONE) stickyDone.delete(item.id);
       else stickyDone.add(item.id);
       if (dataSource !== 'mock') {
         addToSyncQueue({
           id: item.id,
+          itemKey: item.itemKey,
           requestId: item.requestId,
           rowNumber: item.rowNumber,
           status: newStatus,
@@ -2334,8 +2510,11 @@
       const bar = document.getElementById('undo-bar');
       if (bar) bar.hidden = true;
     }
+    // 完了・見送りにした直後の2秒は、同じボタンを押しても戻さない(二度押し対策)。戻すのは上の帯の［元に戻す］
+    function justDone(key) { return Date.now() - (recentDone.get(key) || 0) < SAME_TAP_MS; }
     function undoLast() {
       if (!undoState) return;
+      recentDone.clear(); // 帯で戻したあとは、すぐ押し直せる
       const ids = undoState.ids;
       closeUndoBar();
       undoCompletion(ids);
@@ -2362,10 +2541,15 @@
 
       if (!isPending(target.status)) {
         // 完了・見送り済み → 未対応へ（誤タップで戻す場合は再度タップすれば完了にできる）
+        if (justDone(itemId)) return;
+        recentDone.set(itemId, Date.now()); // 戻した直後の二度押しで、また完了にしない
+        closeUndoBar();
         applyItemStatus(target, STATUS_UNDONE);
         commitStatusChanges(15);
         showToast(`↩️「${target.species}」を未対応に戻しました`);
       } else {
+        if (justDone(itemId)) return;
+        recentDone.set(itemId, Date.now());
         applyItemStatus(target, STATUS_DONE);
         commitStatusChanges([25, 40, 25]);
         showUndoBar(`完了にしました：${target.species}`, [target.id]);
@@ -2375,6 +2559,7 @@
     function skipItem(itemId) {
       const target = requestsData.find(r => r.id === itemId);
       if (!target || !isPending(target.status)) return;
+      recentDone.set(itemId, Date.now());
       applyItemStatus(target, STATUS_SKIP);
       commitStatusChanges(20);
       showUndoBar(`見送りにしました：${target.species}`, [target.id]);
@@ -2390,14 +2575,18 @@
       const targets = storeItems.filter(it => isPending(it.status));
       if (targets.length === 0) {
         const done = storeItems.filter(it => it.status === STATUS_DONE);
-        if (done.length === 0) return;
+        if (done.length === 0 || justDone('store:' + key)) return;
+        recentDone.set('store:' + key, Date.now());
+        closeUndoBar();
         done.forEach(it => applyItemStatus(it, STATUS_UNDONE));
         commitStatusChanges(20);
         showToast(`↩️「${storeName}」を未対応に戻しました`);
         return;
       }
 
+      if (justDone('store:' + key)) return;
       if (!confirm(`「${storeName}」の${targets.length}品目を完了にしますか？`)) return;
+      recentDone.set('store:' + key, Date.now());
       targets.forEach(it => applyItemStatus(it, STATUS_DONE));
       commitStatusChanges([30, 50, 30]);
       showUndoBar(`完了にしました：${storeName}（${targets.length}品目）`, targets.map(t => t.id));
@@ -2634,11 +2823,12 @@
     // 11b. 描画：商品（魚種）別集計ビュー
     // ==========================================
     function itemButtonsHtml(b, compact) {
+      const ph = '<span class="btn-ph" aria-hidden="true"></span>';
       if (b.isCompleted) {
-        return `<button type="button" class="btn-item-toggle done" data-act="item" data-id="${escapeHtml(b.id)}">✓ 完了（タップで戻す）</button>`;
+        return `<button type="button" class="btn-item-toggle done" data-act="item" data-id="${escapeHtml(b.id)}">${compact ? '✓ 完了（戻す）' : '✓ 完了（タップで戻す）'}</button>` + ph;
       }
       if (b.isSkipped) {
-        return `<button type="button" class="btn-item-skip skipped" data-act="item" data-id="${escapeHtml(b.id)}">見送り済（タップで戻す）</button>`;
+        return ph + `<button type="button" class="btn-item-skip skipped" data-act="item" data-id="${escapeHtml(b.id)}">${compact ? '見送り済（戻す）' : '見送り済（タップで戻す）'}</button>`;
       }
       return `<button type="button" class="btn-item-toggle" data-act="item" data-id="${escapeHtml(b.id)}">${compact ? '完了' : '採集完了'}</button>` +
              `<button type="button" class="btn-item-skip" data-act="skip" data-id="${escapeHtml(b.id)}">見送り</button>`;
@@ -2667,10 +2857,10 @@
           <div class="product-group-card ${isExpanded ? 'expanded' : ''} ${isAllDone ? 'completed' : ''}" id="prod-card-${escapeHtml(encodeURIComponent(p.name))}">
             <div class="product-card-header" data-act="expand" data-name="${escapeHtml(p.name)}">
               <div class="prod-main-info">
-                <span class="prod-category-tag">${escapeHtml(p.category)}</span>${p.urgentPending ? urgentBadge() : ''}
+                <span class="prod-category-tag">${escapeHtml(p.category)}</span>${p.urgentPending ? urgentBadge() : ''}${p.breakdown.some(b => newIds.has(b.id)) ? '<span class="row-new">新着</span>' : ''}
                 <div class="prod-name">
                   ${escapeHtml(p.name)}
-                  ${nameNote ? `<span style="font-size:0.8rem; font-weight:normal; color:var(--text-sub); margin-left:4px;">${escapeHtml(nameNote)}</span>` : ''}
+                  ${nameNote ? `<span style="font-size:13px; font-weight:normal; color:var(--text-sub); margin-left:4px;">${escapeHtml(nameNote)}</span>` : ''}
                 </div>
                 <div class="prod-sub-meta">
                   <span>🏢 依頼店舗: <strong>${totalStoreCount}店</strong></span>
@@ -2685,7 +2875,7 @@
                   ${p.unhandledQty}
                   <span class="prod-total-unit">${escapeHtml(p.unit)}</span>
                 </div>
-                ${p.totalQty !== p.unhandledQty ? `<span style="font-size:0.72rem; color:var(--text-sub); margin-top:2px;">全計 ${p.totalQty}${escapeHtml(p.unit)}</span>` : ''}
+                ${p.totalQty !== p.unhandledQty ? `<span style="font-size:13px; color:var(--text-sub); margin-top:2px;">全計 ${p.totalQty}${escapeHtml(p.unit)}</span>` : ''}
                 <span class="expand-chevron">▼</span>
               </div>
             </div>
@@ -2698,9 +2888,9 @@
                   <div class="breakdown-store-info">
                     <div class="breakdown-store-name">
                       <span>${b.isCompleted ? '✅' : (b.isSkipped ? '⏭' : '🏢')}</span>
-                      <span>${escapeHtml(b.customerName)}</span>
-                      ${b.urgent && !b.isCompleted && !b.isSkipped ? urgentBadge() : ''}
+                      <span class="bd-name">${escapeHtml(b.customerName)}</span>
                     </div>
+                    ${newBadge(b.id) || (b.urgent && !b.isCompleted && !b.isSkipped) ? `<div class="bd-badges">${newBadge(b.id)}${b.urgent && !b.isCompleted && !b.isSkipped ? urgentBadge() : ''}</div>` : ''}
                     ${b.species !== p.name ? `<div class="breakdown-alias">[${escapeHtml(b.species)}]</div>` : ''}
                     <div class="breakdown-store-meta">
                       ${b.phone ? `<span>📞 ${escapeHtml(b.phone)}</span>` : ''}
@@ -2709,11 +2899,11 @@
                       ${deadlineHtml(b)}
                     </div>
                     ${statusBadge(b.status)}
-                    ${b.notes ? `<div style="font-size:0.75rem; color:var(--accent); font-weight:800; margin-top:2px;">💬 ${escapeHtml(b.notes)}</div>` : ''}
+                    ${b.notes ? `<div class="bd-notes">💬 ${escapeHtml(b.notes)}</div>` : ''}
                   </div>
                   <div class="item-actions">
                     <div style="font-size:1.1rem; font-weight:900; color:${b.isCompleted || b.isSkipped ? 'var(--text-sub)' : 'var(--primary)'};">
-                      ${Number(b.qty)} <span style="font-size:0.75rem;">${escapeHtml(b.unit)}</span>
+                      ${Number(b.qty)} <span style="font-size:13px;">${escapeHtml(b.unit)}</span>
                     </div>
                     ${itemButtonsHtml(b, false)}
                   </div>
@@ -2758,7 +2948,7 @@
               <div style="flex:1; min-width:0;">
                 <div class="store-main-title">
                   <span>${isDone ? '✅' : '🏢'}</span>
-                  <span>${escapeHtml(s.storeName)}</span>${s.urgentPending ? urgentBadge() : ''}
+                  <span>${escapeHtml(s.storeName)}</span>${s.urgentPending ? urgentBadge() : ''}${s.items.some(it => newIds.has(it.id)) ? '<span class="row-new">新着</span>' : ''}
                 </div>
                 <div class="store-meta-line">
                   ${s.phone ? `<a href="tel:${escapeHtml(s.phone)}" class="store-phone-link">📞 ${escapeHtml(s.phone)}</a>` : ''}
@@ -2782,10 +2972,10 @@
                   <div class="store-item-row ${rowDone ? 'completed' : ''}">
                     <div style="flex:1; min-width:0;">
                       <div class="store-item-name">
-                        <span style="font-size:0.75rem; background:rgba(56,189,248,0.15); color:var(--primary); padding:1px 6px; border-radius:4px; margin-right:4px;">${escapeHtml(it.category)}</span>
-                        ${escapeHtml(it.species)}${isUrgent(it) && !rowDone ? urgentBadge() : ''}
+                        <span style="font-size:13px; background:rgba(56,189,248,0.15); color:var(--primary); padding:1px 6px; border-radius:4px; margin-right:4px;">${escapeHtml(it.category)}</span>
+                        ${escapeHtml(it.species)}${isUrgent(it) && !rowDone ? urgentBadge() : ''}${newBadge(it.id)}
                       </div>
-                      <div style="font-size:0.78rem; color:var(--text-sub); font-weight:700; margin-top:2px;">
+                      <div style="font-size:13px; color:var(--text-sub); font-weight:700; margin-top:2px;">
                         規格: <strong>${escapeHtml(it.size)}</strong>
                         ${deadlineHtml(it)}
                         ${statusBadge(it.status)}
@@ -2794,7 +2984,7 @@
                     </div>
                     <div class="store-item-actions">
                       <div class="store-item-qty">
-                        ${Number(it.qty)} <span style="font-size:0.75rem;">${escapeHtml(it.unit)}</span>
+                        ${Number(it.qty)} <span style="font-size:13px;">${escapeHtml(it.unit)}</span>
                       </div>
                       ${itemButtonsHtml(b, true)}
                     </div>
@@ -3001,7 +3191,7 @@
     function updateDataSourceUI() {
       const pill = document.getElementById('data-source-pill');
       if (dataSource === 'live') {
-        pill.innerText = '🌐 本番シート連動中';
+        pill.innerText = Kawabata.Config.ENV === 'test' ? 'テストのデータ' : '本番のデータ';
         pill.style.color = 'var(--success)';
         document.body.classList.remove('mock-mode');
       } else {
@@ -3022,6 +3212,16 @@
       const stores = aggregateStores();
       document.getElementById('badge-product-count').innerText = products.length;
       document.getElementById('badge-store-count').innerText = stores.length;
+      if (dataSource === 'live' && requestsData.length === 0 && fetchState !== 'ok') {
+        document.getElementById('badge-product-count').innerText = '–';
+        document.getElementById('badge-store-count').innerText = '–';
+      }
+      const filtering = !!searchQuery || selectedCategoryFilter !== 'all';
+      const ft = document.getElementById('filter-toggle');
+      const open = !document.getElementById('filter-more').hidden;
+      ft.textContent = open ? '閉じる▴' : (filtering ? '絞り込み中▾' : '絞り込み▾');
+      ft.classList.toggle('active', filtering);
+      updateAuthUI();
       if (currentView === 'product') {
         renderProductView(products);
       } else {
@@ -3065,7 +3265,7 @@
     // ステータス表示用の小さなバッジ（未対応・完了以外の途中状態だけ表示）
     function statusBadge(status) {
       if (!status || status === STATUS_DONE || status === STATUS_UNDONE || status === '新規受付') return '';
-      return `<span style="display:inline-block; font-size:0.78rem; font-weight:900; background:var(--accent-bg); color:var(--accent); border:1.5px solid var(--accent); border-radius:6px; padding:1px 6px; margin-top:2px;">${escapeHtml(status)}</span>`;
+      return `<span style="display:inline-block; font-size:13px; font-weight:900; background:var(--accent-bg); color:var(--accent); border:1.5px solid var(--accent); border-radius:6px; padding:1px 6px; margin-top:2px;">${escapeHtml(status)}</span>`;
     }
 
     // ==========================================
@@ -3085,6 +3285,16 @@
         if (act === 'item') toggleItemStatus(el.getAttribute('data-id'));
         else if (act === 'skip') skipItem(el.getAttribute('data-id'));
         else if (act === 'undo') undoLast();
+        else if (act === 'login') {
+          if (!navigator.onLine) showToast('📡 圏外ではログインできません。つながってから押してください');
+          else Kawabata.showStaffLoginModal('');
+        }
+        else if (act === 'filter') {
+          const box = document.getElementById('filter-more');
+          box.hidden = !box.hidden;
+          el.setAttribute('aria-expanded', String(!box.hidden));
+          renderAll();
+        }
         else if (act === 'retry') fetchRequests(false);
         else if (act === 'reload-new') reloadForNewVersion();
         else if (act === 'dismiss-rejected') { try { localStorage.removeItem(STORAGE_KEY_REJECTED); } catch (e) {} updateProblemBar(); }

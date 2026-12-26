@@ -3,10 +3,11 @@
   川畑水産 システムファイル
   @file request.html
   @title 生体リクエスト・受注採集要望フォーム
-  @version 2.8.1
-  @lastModified 2026-12-13 12:00:00 JST
+  @version 2.9.2
+  @lastModified 2026-12-26 21:00:00 JST
   @modifiedBy Claude
-  @note v2.8.1: 混雑(BUSY)は「混み合っています。少し待ってもう一度」・英語のサーバー文は見せない・320pxで横にはみ出さない(折り返し)・同意チェックと「← 戻る」のタップ領域を44px以上に・認証切れの案内は common.js 2.8.1(カートの文言なし)。 v2.8.0: 品目は数量(数字・＋−)と単位(匹/個/ペア/株)で送信(items[{category,species,qty,unit,size,budget}]) / clientRequestId で二重送信を防止 / 入力の下書きを sessionStorage に保存 / 送信後は自動でLINEへ移動せず受付番号を大きく表示(任意でLINEに控えを送る) / LINE表示名バッジをフォーム先頭へ / getMyProfile は silentAuth / 入力欄16px・文字12px以上・コントラスト改善。 v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
+  @note v2.9.2: 品目の欄に読み上げ用の名前、説明文・登録済みの表示・［削除］のコントラスト。 旧 v2.9.1: 版の番号と common.js?v=2.9.2。取引停止の文はサーバーの文(電話番号つき)をそのまま出す。
+  @note v2.9.0: 認証切れの案内をLINEの中と外で分けた・取引停止(SUSPENDED)の文を表示。 v2.8.1: 混雑(BUSY)は「混み合っています。少し待ってもう一度」・英語のサーバー文は見せない・320pxで横にはみ出さない(折り返し)・同意チェックと「← 戻る」のタップ領域を44px以上に・認証切れの案内は common.js 2.8.1(カートの文言なし)。 v2.8.0: 品目は数量(数字・＋−)と単位(匹/個/ペア/株)で送信(items[{category,species,qty,unit,size,budget}]) / clientRequestId で二重送信を防止 / 入力の下書きを sessionStorage に保存 / 送信後は自動でLINEへ移動せず受付番号を大きく表示(任意でLINEに控えを送る) / LINE表示名バッジをフォーム先頭へ / getMyProfile は silentAuth / 入力欄16px・文字12px以上・コントラスト改善。 v2.7.0: payloadからlineUserIdを削除(本人確認はIDトークン) / 二重送信ガード・RATE_LIMITED表示・入力内容保持 / ログイン時はgetMyProfileの値を優先して自動入力 / debugLog化。 本番/テスト環境自動切替: LIFF ID未設定時はLIFF初期化スキップ。 v2.6.0 セキュリティ刷新: 電話番号による顧客検索廃止 / LINE IDトークン認証連携 / assets/common.js統合
   =============================================================================
 -->
 <!DOCTYPE html>
@@ -16,7 +17,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>生体リクエスト・受注採集要望フォーム - 川畑水産（観賞魚）</title>
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="assets/common.js?v=2.8.1"></script>
+  <script src="assets/common.js?v=2.9.2"></script>
   <style>
     :root {
       --primary-color: #005bac;
@@ -46,7 +47,7 @@
 
     /* 趣旨バナー */
     .concept-card {
-      background: linear-gradient(135deg, #004d94 0%, #0077c8 100%);
+      background: linear-gradient(135deg, #004d94 0%, #006bb5 100%);
       color: #ffffff;
       border-radius: 10px;
       padding: 18px 16px;
@@ -55,7 +56,7 @@
     }
     .concept-badge {
       display: inline-block;
-      background: rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.12);
       padding: 3px 10px;
       border-radius: 20px;
       font-size: 0.75rem;
@@ -64,7 +65,7 @@
       letter-spacing: 0.5px;
     }
     .concept-title { font-size: 1.15rem; font-weight: bold; margin-bottom: 8px; line-height: 1.35; }
-    .concept-desc { font-size: 0.85rem; line-height: 1.6; color: #eaf3fb; }
+    .concept-desc { font-size: 0.85rem; line-height: 1.6; color: #ffffff; }
 
     /* フォームカード */
     .form-card {
@@ -131,7 +132,7 @@
     .item-block-num { font-size: 0.85rem; font-weight: bold; color: var(--primary-color); }
     .item-delete-btn {
       background: #fee2e2;
-      color: #dc2626;
+      color: #b91c1c;
       border: 1px solid #fca5a5;
       border-radius: 4px;
       padding: 3px 8px;
@@ -170,7 +171,7 @@
       font-weight: bold;
       display: none;
     }
-    .lookup-status.success { color: #16a34a; display: block; }
+    .lookup-status.success { color: #15803d; display: block; }
     .lookup-status.searching { color: #64748b; display: block; }
 
     /* 注意事項ボックス */
@@ -478,13 +479,13 @@
         <div class="item-row r-cat">
           <div>
             <label class="item-label">カテゴリ<span class="required-tag">*</span></label>
-            <select class="form-select item-category" required>
+            <select aria-label="種類" class="form-select item-category" required>
               ${cats.map(c => `<option value="${c}" ${defaultValues.category === c ? 'selected' : ''}>${c}</option>`).join('')}
             </select>
           </div>
           <div>
             <label class="item-label">希望種・生体名<span class="required-tag">*</span></label>
-            <input type="text" class="form-input item-species" required placeholder="例: ハタタテハゼ、ツツウミヅタ" value="${safeSpecies}">
+            <input type="text" aria-label="生体名" class="form-input item-species" required placeholder="例: ハタタテハゼ、ツツウミヅタ" value="${safeSpecies}">
           </div>
         </div>
 
@@ -508,11 +509,11 @@
         <div class="item-row r-sub" style="margin-bottom:0;">
           <div>
             <label class="item-label">希望サイズ感</label>
-            <input type="text" class="form-input item-size" placeholder="例: 5〜7cm前後、S" value="${safeSize}">
+            <input type="text" aria-label="サイズ" class="form-input item-size" placeholder="例: 5〜7cm前後、S" value="${safeSize}">
           </div>
           <div>
             <label class="item-label">1個あたりの目安予算</label>
-            <input type="text" class="form-input item-budget" placeholder="例: 3,000円以内" value="${safeBudget}">
+            <input type="text" aria-label="予算" class="form-input item-budget" placeholder="例: 3,000円以内" value="${safeBudget}">
           </div>
         </div>
       `;
@@ -814,10 +815,15 @@
           if (result && (result.code === 'AUTH_REQUIRED' || result.code === 'SESSION_EXPIRED')) {
             // 再ログイン(または閉じて開き直し)の案内は common.js が表示する。入力内容は画面と下書きに残す
             saveDraftForRelogin();
-            alert('LINEの認証が切れたため、送信できませんでした。入力した内容は残っています。案内に従って再ログインしてから、もう一度送信してください。');
+            let inClient = false;
+            try { inClient = !!(liff.isInClient && liff.isInClient()); } catch (e) {}
+            alert(inClient
+              ? 'LINEの認証が切れました。入力した内容は残っています。この画面を閉じて開き直してから、もう一度送信してください。'
+              : 'LINEの認証が切れました。入力した内容は残っています。［LINEで再ログイン］を押してから、もう一度送信してください。');
           } else {
             const jp = result && result.message && /[\u3040-\u30ff\u4e00-\u9fff]/.test(String(result.message));
-            if (result && result.code === 'BUSY') alert('混み合っています。少し待ってもう一度送信してください（入力内容は残っています）。');
+            if (result && result.code === 'SUSPENDED') alert(jp ? result.message : 'ただいまお取引を停止しています。川畑水産へお電話ください');
+            else if (result && result.code === 'BUSY') alert('混み合っています。少し待ってもう一度送信してください（入力内容は残っています）。');
             else alert(jp ? result.message : '送信に失敗しました。時間をおいてもう一度お試しください。');
           }
         }

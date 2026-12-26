@@ -1,10 +1,11 @@
 /**
  * =============================================================================
  * 川畑水産 システム共通ライブラリ (assets/common.js)
- * @version 2.8.1
- * @lastModified 2026-12-13 12:00:00 JST
+ * @version 2.9.2
+ * @lastModified 2026-12-26 21:00:00 JST
  * @modifiedBy Claude
- * @note v2.8.1: 上部の帯(ログインが必要です 等)は画面の一番上に押し下げて表示し、ヘッダーのボタンを隠さない・すべて✕で閉じられる / 顧客の認証切れ案内の「閉じる」ボタンをやめた(LINEの画面を閉じない。トーストは✕でトーストだけ閉じる)・文言からカートを外した / silentAuth の呼び出し側が案内を出せる / 業務キャッシュの消去対象から「送信中の注文」を外した。 v2.8.0: トーストは出しっぱなしでも✕で閉じられる・表示位置を上げられる(bottomOffset / body[data-toast-offset])・role付与 / 認証切れ: LINE内では liff.login を呼ばず「閉じて開き直し」案内(liff.logout は先に呼ばない) / BUSY は自動で最大2回再試行(noRetry で無効) / 認証失敗・ログアウトで業務キャッシュを消去(洋上の未送信キューは残す) / スタッフログインに「あとでログイン」(上部の細い帯に縮む)・LINEログイン後の自動続行 / verifySession の expiresAt を保存し残り3日未満で再ログイン案内。 v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
+ * @note v2.9.2: 赤いお知らせ(ボタンなし)は約6秒で消える・入力中の欄やボタンと [data-toast-avoid] に重ねない、ログイン画面の文から「セッション」を外す。 旧 v2.9.1: 版の番号だけ(2.9.1)。動きは 2.9.0 と同じ。
+ * @note v2.9.0: 「あとでログイン」後は読み込み中の表示を止め、本文に「ログインすると一覧が出ます」と［ログイン］を残す / 自分でログアウトしたときは洋上の依頼一覧の保存も消す(期限切れでは消さない) / 同じ文のお知らせは1枚にまとめる / ログイン画面の文言。 v2.8.1: 上部の帯(ログインが必要です 等)は画面の一番上に押し下げて表示し、ヘッダーのボタンを隠さない・すべて✕で閉じられる / 顧客の認証切れ案内の「閉じる」ボタンをやめた(LINEの画面を閉じない。トーストは✕でトーストだけ閉じる)・文言からカートを外した / silentAuth の呼び出し側が案内を出せる / 業務キャッシュの消去対象から「送信中の注文」を外した。 v2.8.0: トーストは出しっぱなしでも✕で閉じられる・表示位置を上げられる(bottomOffset / body[data-toast-offset])・role付与 / 認証切れ: LINE内では liff.login を呼ばず「閉じて開き直し」案内(liff.logout は先に呼ばない) / BUSY は自動で最大2回再試行(noRetry で無効) / 認証失敗・ログアウトで業務キャッシュを消去(洋上の未送信キューは残す) / スタッフログインに「あとでログイン」(上部の細い帯に縮む)・LINEログイン後の自動続行 / verifySession の expiresAt を保存し残り3日未満で再ログイン案内。 v2.3.0: サーバーとの食い違いを解消(verifySession/staffLogout, user/staff, code/deviceCode)、エラーコード3種(AUTH_REQUIRED/SESSION_EXPIRED/FORBIDDEN)での誘導、保存済みセッションは即時に画面を開き裏で確認(圏外・低速でも待たない)、取り消しトースト showToast、二重送信防止ID newClientId、端末コード表示モーダル。 v2.2.0: 本番/テスト環境の自動切替(hostname判定)・テスト環境バッジ・LIFF未設定時のガード。 v2.1.0: セキュリティ刷新: LINE IDトークン検証 / スタッフセッショントークン / デフォルト拒否API
  * =============================================================================
  */
 
@@ -22,7 +23,7 @@
 
   const KawabataConfig = {
     // 環境 ('production' | 'test')
-    VERSION: '2.8.1',
+    VERSION: '2.9.2',
     ENV: IS_PROD_SITE ? 'production' : 'test',
 
     // GAS Web App エンドポイント (本番 / テスト自動切替)
@@ -176,6 +177,8 @@
     'kawabata_boat_requests_data_v3', 'kawabata_boat_rejected_v1',
     'kawabata_phone', 'kawabata_cust_name', 'kawabata_request_draft_auth_v1'
   ];
+  // 認証切れでは残し、ログアウトのときだけ消すもの
+  const LOGOUT_ONLY_KEYS = ['kawabata_boat_requests_data_v3', 'kawabata_boat_rejected_v1', 'kawabata_boat_last_sync_time'];
   function clearBusinessCaches() {
     try {
       const names = [];
@@ -216,7 +219,7 @@
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_SESSION_TOKEN);
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_USER_INFO);
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRES_AT);
-      showStaffLoginModal("セッションの有効期限が切れたか、無効化されました。再ログインしてください。", { fromFailure: true });
+      showStaffLoginModal("ログインの期限が切れました。もう一度ログインしてください。", { fromFailure: true });
       clearBusinessCaches(); // 消すのはスタッフのセッション失効のときだけ（顧客のLINE認証切れでは端末の保存を消さない）
     }
   }
@@ -445,7 +448,7 @@
         <div class="kawabata-auth-card">
           <div style="font-size: 2.2rem; margin-bottom: 4px;">🔐</div>
           <div class="kawabata-auth-title">川畑水産 社内認証</div>
-          <div class="kawabata-auth-sub">社内スタッフ専用コンソールへのアクセス認証</div>
+          <div class="kawabata-auth-sub">スタッフのログイン</div>
 
           <div id="kawabata-auth-error-box" class="kawabata-auth-err" role="alert" style="${errorMessage ? '' : 'display:none;'}">
             ${escapeHtml(errorMessage)}
@@ -469,7 +472,7 @@
           <div style="font-size: 0.8rem; color: #555; margin-top: 12px; line-height: 1.4;">
             ※作業場共有タブレット等は、管理者が発行した6桁コードでログインできます（10分有効）。
           </div>
-          <button type="button" class="kawabata-auth-btn-later" id="btn-staff-login-later">あとでログイン（このまま続ける）</button>
+          <button type="button" class="kawabata-auth-btn-later" id="btn-staff-login-later">あとでログイン</button>
         </div>
       `;
       document.body.appendChild(modal);
@@ -501,7 +504,46 @@
       showStaffLoginBand();
     }
   }
+  // 本文に残す「ログインが必要」の案内。帯を閉じても消えない。読み込み中の表示は隠す
+  function showStaffLoginCard() {
+    if (!document.body || hasStaffSession()) return;
+    document.body.classList.add('kawabata-login-required');
+    if (!document.getElementById('kawabata-login-card-style')) {
+      const st = document.createElement('style');
+      st.id = 'kawabata-login-card-style';
+      st.textContent = 'body.kawabata-login-required .empty-state, body.kawabata-login-required .state-box, body.kawabata-login-required [data-state="loading"] { display: none !important; }';
+      document.head.appendChild(st);
+    }
+    if (document.getElementById('kawabata-login-card')) return;
+    const card = document.createElement('div');
+    card.id = 'kawabata-login-card';
+    card.style.cssText = 'margin:16px 12px;padding:20px 14px;background:#fff;color:#1e293b;border:2px solid #92400e;border-radius:12px;text-align:center;font-family:-apple-system,sans-serif;';
+    const msg = document.createElement('div');
+    msg.textContent = 'ログインすると一覧が出ます';
+    msg.style.cssText = 'font-size:16px;font-weight:bold;margin-bottom:12px;';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'kawabata-login-card-btn';
+    btn.textContent = 'ログイン';
+    btn.style.cssText = 'background:#005bac;color:#fff;border:none;border-radius:8px;min-height:48px;padding:0 32px;font-size:16px;font-weight:bold;';
+    btn.addEventListener('click', () => { staffLoginDeferred = false; showStaffLoginModal(''); });
+    card.appendChild(msg);
+    card.appendChild(btn);
+    // 画面上部の見出し・タブの直後に置く
+    const tops = Array.prototype.filter.call(document.body.children, el => el.matches('header, .tabs-bar, .sticky-top-bar'));
+    if (tops.length) {
+      tops[tops.length - 1].insertAdjacentElement('afterend', card);
+    } else {
+      document.body.insertBefore(card, document.body.firstChild);
+    }
+  }
+  function removeStaffLoginCard() {
+    if (document.body) document.body.classList.remove('kawabata-login-required');
+    const c = document.getElementById('kawabata-login-card');
+    if (c) c.remove();
+  }
   function showStaffLoginBand() {
+    showStaffLoginCard();
     showBand('kawabata-login-band', 'ログインが必要です', {
       actionLabel: 'ログイン', closable: true,
       onAction: () => { staffLoginDeferred = false; showStaffLoginModal(''); }
@@ -537,6 +579,7 @@
     if (modal) modal.style.display = 'none';
     removeBand('kawabata-login-band');
     removeBand('kawabata-expiry-band');
+    removeStaffLoginCard();
     if (typeof staffAuthCallback === 'function') staffAuthCallback(loginUser);
   }
 
@@ -631,6 +674,8 @@
       localStorage.removeItem(KawabataConfig.STORAGE_KEYS.STAFF_EXPIRY_WARNED);
       try { localStorage.removeItem(LOGIN_PENDING_KEY); } catch (e) {}
       clearBusinessCaches(); // 洋上の未送信キューは残る
+      // 自分でログアウトしたときだけ、洋上の依頼一覧(店名などを含む)も消す
+      LOGOUT_ONLY_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
       location.reload();
     }
   }
@@ -682,6 +727,7 @@
       if (!isFinite(off)) off = 16;
     }
     box.style.bottom = `calc(${off}px + env(safe-area-inset-bottom, 0px))`;
+    box.dataset.baseBottom = box.style.bottom;
 
     const colors = { info: '#1e293b', success: '#15803d', error: '#b91c1c' };
     const t = document.createElement('div');
@@ -691,6 +737,12 @@
     msg.style.cssText = 'flex:1;line-height:1.4;';
     msg.textContent = message;
     t.appendChild(msg);
+    // 同じ文のお知らせは重ねず、新しい1枚にする(ボタン付きは別々の操作なので残す)
+    if (!opts.actionLabel) {
+      const key = (opts.type || 'info') + '\n' + message;
+      Array.prototype.slice.call(box.children).forEach(el => { if (el.getAttribute('data-toast-key') === key) el.remove(); });
+      t.setAttribute('data-toast-key', key);
+    }
     let closed = false;
     const close = () => {
       if (closed) return;
@@ -706,8 +758,11 @@
       btn.addEventListener('click', () => { close(); opts.onAction(); });
       t.appendChild(btn);
     }
-    const duration = opts.duration === undefined ? (opts.actionLabel ? 6000 : 3000) : opts.duration;
-    if (!(duration > 0)) {
+    let duration = opts.duration === undefined ? (opts.actionLabel ? 6000 : 3000) : opts.duration;
+    // 赤いお知らせ(ボタンなし)は出しっぱなしにせず、約6秒で消す(✕でもすぐ閉じられる)。欄やボタンをふさいだままにしない
+    const redNoAction = opts.type === 'error' && !opts.actionLabel;
+    if (redNoAction && !(duration > 0 && duration <= TOAST_ERROR_MS)) duration = TOAST_ERROR_MS;
+    if (!(duration > 0) || redNoAction) {
       // 出しっぱなしのお知らせは、必ず✕で閉じられる
       const x = document.createElement('button');
       x.type = 'button';
@@ -718,9 +773,49 @@
       t.appendChild(x);
     }
     box.appendChild(t);
+    placeToastBox();
     if (duration > 0) setTimeout(close, duration);
     return { close: close };
   }
+
+  const TOAST_ERROR_MS = 6000;
+  // お知らせの置き場所: 入力中の欄・押そうとしているボタン(フォーカスのあるもの)と、[data-toast-avoid](編集画面の題名と✕など)に重ねない。
+  // 重なるときは上か下の、重ならない方へ移す(どちらも重なるなら重なりの少ない方)
+  function toastAvoidRects() {
+    const out = [];
+    const a = document.activeElement;
+    if (a && a !== document.body && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(a.tagName)) out.push(a.getBoundingClientRect());
+    document.querySelectorAll('[data-toast-avoid]').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && el.offsetParent !== null) out.push(r);
+    });
+    return out;
+  }
+  function overlapArea(a, b) {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return (w > 0 && h > 0) ? w * h : 0;
+  }
+  function placeToastBox() {
+    const box = document.getElementById('kawabata-toast-box');
+    if (!box || !box.children.length) return;
+    const base = box.dataset.baseBottom || '';
+    const toBottom = () => { box.style.removeProperty('top'); box.style.removeProperty('bottom'); if (base) box.style.bottom = base; box.dataset.place = 'bottom'; };
+    toBottom();   // まず画面ごとの既定の位置(下)
+    const avoid = toastAvoidRects();
+    if (!avoid.length) return;
+    const score = () => { const r = box.getBoundingClientRect(); return avoid.reduce((n, a) => n + overlapArea(r, a), 0); };
+    const sBottom = score();
+    if (!sBottom) return;
+    box.style.setProperty('top', 'calc(8px + env(safe-area-inset-top, 0px))', 'important');
+    box.style.setProperty('bottom', 'auto', 'important');
+    box.dataset.place = 'top';
+    if (score() < sBottom) return;
+    toBottom();
+  }
+  document.addEventListener('focusin', () => setTimeout(placeToastBox, 0));
+  document.addEventListener('focusout', () => setTimeout(placeToastBox, 0));
+  window.addEventListener('resize', () => placeToastBox());
 
   // 二重送信防止・オフライン再送の照合に使う一意ID
   function newClientId() {

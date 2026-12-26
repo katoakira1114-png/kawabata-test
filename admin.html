@@ -1,0 +1,754 @@
+<!--
+  =============================================================================
+  川畑水産 システムファイル
+  @file admin.html
+  @title 管理画面（社長専用：今日やること・取引の申請・取引先の設定）
+  @version 2.9.2
+  @lastModified 2026-12-26 21:00:00 JST
+  @modifiedBy Claude
+  @note v2.9.2: 顧客マスタに列がある種類だけチェックを出す(確認文と保存内容をそろえる)、一覧を自動で読み直したあとに「読み直してください」と言わない、掛率・見送り理由に読み上げ用の名前、ヘッダーのボタンのコントラスト。 旧 v2.9.1: 申請の承認・見送りに appKey を付ける(一覧がずれたら読み直す)。顧客マスタにある列だけ(種類・限定商品A/B/C・掛率)を出して送る。「今日」に承認LINEの未達とバックアップの失敗を出す。警告から専門用語を外す。LINE停止中の承認確認文。上部を低くした(名前とログアウトは画面の下)。採集依頼カードから開くと既読にする。
+  @note v2.9.0: 新規。タブ「今日」(getDashboard)・「申請」(listApplications / approveCustomer / rejectApplication)・「取引先」(listCustomersLite / updateCustomer)。admin 役職だけが使える。個人情報は端末に保存しない。
+  =============================================================================
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>川畑水産 社内専用 管理画面</title>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="assets/common.js?v=2.9.2"></script>
+  <style>
+    :root {
+      --primary: #005bac; --bg: #f1f5f9; --text: #0f172a; --text-muted: #475569; --border: #e2e8f0;
+      --success: #15803d; --danger: #b91c1c; --danger-bg: #fee2e2; --warning: #92400e; --warning-bg: #fef3c7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background: var(--bg); color: var(--text); padding-bottom: 40px; line-height: 1.4; overflow-wrap: anywhere; }
+    [hidden] { display: none !important; }
+
+    header { background: var(--primary); color: #fff; padding: 6px 10px; }
+    .header-top { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 6px; }
+    .header-title { font-size: 0.95rem; font-weight: bold; display: flex; align-items: center; gap: 4px; white-space: nowrap; min-width: 0; overflow: hidden; }
+    .admin-badge { font-size: 0.7rem; background: #c2410c; color: #fff; padding: 2px 5px; border-radius: 4px; font-weight: bold; }
+    .header-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: none; }
+    .btn-header {
+      background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.3); text-decoration: none;
+      padding: 0 7px; min-height: 44px; border-radius: 6px; font-size: 0.8rem; font-weight: bold; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 2px; white-space: nowrap;
+    }
+    .staff-foot { max-width: 720px; margin: 16px auto 0; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.85rem; color: var(--text-muted); }
+    .staff-foot .btn { flex: none; min-height: 44px; padding: 0 14px; font-size: 0.9rem; }
+    #staff-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+    .tabs-bar { position: sticky; top: 0; z-index: 100; background: var(--primary); padding: 0 10px 6px; box-shadow: 0 2px 8px rgba(0,91,172,0.25); }
+    .nav-tabs { display: flex; gap: 4px; background: rgba(0,0,0,0.15); padding: 3px; border-radius: 8px; }
+    .tab-btn { flex: 1; padding: 6px 4px; min-height: 44px; border: none; border-radius: 6px; font-size: 0.9rem; font-weight: bold; color: rgba(255,255,255,0.9); background: transparent; cursor: pointer; white-space: nowrap; }
+    .tab-btn.active { background: #fff; color: var(--primary); }
+
+    .container { max-width: 720px; margin: 10px auto; padding: 0 10px; }
+
+    .dash-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+    .dash-card {
+      display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; min-height: 84px;
+      background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; text-align: left;
+      color: var(--text); text-decoration: none; cursor: pointer; font-family: inherit; width: 100%;
+    }
+    .dash-num { font-size: 1.7rem; font-weight: bold; color: var(--primary); line-height: 1.1; }
+    .dash-label { font-size: 0.85rem; font-weight: bold; }
+    .dash-go { font-size: 0.75rem; color: var(--text-muted); }
+    .dash-card.alert { background: var(--warning-bg); border-color: #f59e0b; }
+    .dash-card.alert .dash-num { color: var(--warning); }
+    .dash-card.zero .dash-num { color: #64748b; }
+
+    .note { border-radius: 8px; padding: 9px 12px; margin-bottom: 8px; font-size: 0.85rem; font-weight: bold; border: 1px solid; }
+    .note.warn { background: var(--warning-bg); color: #78350f; border-color: #f59e0b; }
+    .note.bad { background: var(--danger-bg); color: #7f1d1d; border-color: #fca5a5; }
+    .note.info { background: #fff; color: var(--text-muted); border-color: var(--border); font-weight: normal; }
+
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    .card.suspended { border-color: #fca5a5; }
+    .card-title { font-size: 1.05rem; font-weight: bold; }
+    .card-meta { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
+    .card-meta a { color: var(--primary); display: inline-flex; align-items: center; min-height: 44px; font-size: 1rem; font-weight: bold; }
+    .field { margin-top: 10px; }
+    .field label.title, .field .title { display: block; font-size: 0.85rem; font-weight: bold; color: #334155; margin-bottom: 4px; }
+    input[type=text], input[type=search], select, textarea {
+      width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 1rem; border: 1px solid #94a3b8; border-radius: 6px; background: #fff; color: var(--text);
+    }
+    textarea { min-height: 72px; resize: vertical; }
+    .ship-row { display: flex; gap: 8px; }
+    .ship-row select { flex: 1 1 60%; }
+    .ship-row input { flex: 1 1 40%; }
+    .cats { display: flex; flex-wrap: wrap; gap: 6px; }
+    .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border: 1px solid #94a3b8; border-radius: 6px; font-size: 0.95rem; cursor: pointer; }
+    .check input { width: 22px; height: 22px; flex: none; }
+    .prev { font-size: 0.8rem; color: var(--text-muted); margin-top: 3px; }
+    .prev.changed { color: var(--warning); font-weight: bold; }
+    .form-err { color: var(--danger); font-size: 0.85rem; font-weight: bold; margin-top: 8px; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .btn { min-height: 48px; border-radius: 8px; font-size: 1rem; font-weight: bold; cursor: pointer; border: none; padding: 8px 14px; font-family: inherit; }
+    .btn-primary { flex: 2; background: var(--primary); color: #fff; }
+    .btn-sub { flex: 1; background: #fff; color: #334155; border: 1px solid #94a3b8; }
+    .btn-danger { flex: 1; background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+    .btn:disabled { background: #cbd5e1; color: #475569; border-color: #cbd5e1; cursor: not-allowed; }
+
+    .cust-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 48px; background: none; border: none; text-align: left; cursor: pointer; font-family: inherit; color: var(--text); }
+    .cust-head .go { flex: none; font-size: 0.85rem; color: var(--primary); font-weight: bold; }
+    .badge-stop { display: inline-block; font-size: 0.75rem; font-weight: bold; background: var(--danger-bg); color: #991b1b; border: 1px solid #fca5a5; border-radius: 20px; padding: 1px 8px; margin-left: 4px; }
+    .count-line { font-size: 0.8rem; color: var(--text-muted); margin: 6px 2px; }
+
+    .empty-state { text-align: center; padding: 40px 16px; color: var(--text-muted); }
+    .empty-icon { font-size: 2.2rem; margin-bottom: 8px; }
+    .empty-state .btn { margin-top: 12px; }
+    .empty-state a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+    .btn-wide { background: var(--primary); color: #fff; min-width: 160px; justify-content: center; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-top">
+      <div class="header-title"><span aria-hidden="true">🛠</span><span>管理</span><span class="admin-badge">社長専用</span></div>
+      <div class="header-actions">
+        <a href="picking.html" class="btn-header">📦 出荷</a>
+        <a href="stock.html" class="btn-header">🐠 在庫</a>
+        <button type="button" class="btn-header" id="refresh-btn">🔄 更新</button>
+      </div>
+    </div>
+  </header>
+  <div class="tabs-bar">
+    <div class="nav-tabs" role="tablist">
+      <button type="button" role="tab" class="tab-btn active" id="tab-today">今日</button>
+      <button type="button" role="tab" class="tab-btn" id="tab-apply">申請<span id="apply-count"></span></button>
+      <button type="button" role="tab" class="tab-btn" id="tab-customers">取引先</button>
+    </div>
+  </div>
+
+  <main class="container">
+    <div id="gate"><div class="empty-state"><div class="empty-icon">🔐</div><div>ログインすると表示されます</div><button type="button" class="btn btn-wide" id="gate-login">ログイン</button></div></div>
+    <section id="view-today" hidden></section>
+    <section id="view-apply" hidden></section>
+    <section id="view-customers" hidden>
+      <input type="search" id="cust-search" placeholder="🔍 店名で検索" aria-label="店名で検索" autocomplete="off">
+      <div id="cust-note"></div>
+      <div class="count-line" id="cust-count"></div>
+      <div id="cust-list"></div>
+    </section>
+  </main>
+  <div class="staff-foot" id="staff-info" hidden>
+    <span id="staff-name"></span>
+    <button type="button" class="btn btn-sub" id="staff-logout-btn">ログアウト</button>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+      const esc = Kawabata.escapeHtml;
+      const CATEGORIES = ['魚', 'シャコガイ', '貝', 'サンゴ', 'イソギンチャク', '擬岩', 'その他'];
+      const TABS = ['today', 'apply', 'customers'];
+      const ERR = {
+        AUTH_REQUIRED: 'ログインしてください',
+        SESSION_EXPIRED: 'ログインの期限が切れました。もう一度ログインしてください',
+        FORBIDDEN: 'この操作は社長（管理者）だけができます',
+        NOT_REGISTERED: 'スタッフの登録がありません。スタッフマスタを確認してください',
+        BAD_REQUEST: '入力内容を確認してください',
+        NOT_FOUND: '対象が見つかりません。一覧を読み直して確認してください',
+        CONFLICT: 'ほかで内容が変わっています。一覧を読み直して確認してください',
+        IN_PROGRESS: '処理中です。少し待ってから更新してください',
+        RATE_LIMITED: '操作が多すぎます。しばらく待ってからもう一度',
+        BUSY: '混み合っています。少し待ってもう一度',
+        CONFIG_ERROR: 'シートの設定を確認してください',
+        SERVER_ERROR: 'サーバーで問題が起きました。時間をおいてもう一度',
+        SUSPENDED: 'この取引先は取引停止中です',
+        OUT_OF_STOCK: '在庫が足りません',
+        PRICE_CHANGED: '価格が変わりました。読み直してください',
+        ORDER_CLOSED: 'ただいま受付を休んでいます'
+      };
+      const NETWORK_MSG = '通信できませんでした。電波の良い場所でもう一度';
+
+      const state = {
+        allowed: false,
+        tab: TABS.indexOf(location.hash.slice(1)) >= 0 ? location.hash.slice(1) : 'today',
+        today: { data: null, error: '', loading: false, ts: 0 },
+        apply: { data: null, error: '', loading: false, columns: null },
+        customers: { data: null, error: '', loading: false, columns: null },
+        drafts: {},       // 申請の入力途中(読み直しても消さない)
+        openKey: null,    // 開いている取引先
+        edit: null,       // 取引先の入力途中
+        busy: false       // 書き込み中(二重送信防止)
+      };
+      const $ = (id) => document.getElementById(id);
+      const toast = (msg, opts) => Kawabata.showToast(msg, opts);
+
+      function jp(m) { const t = String(m == null ? '' : m); return /[\u3040-\u30ff\u4e00-\u9fff]/.test(t) ? t : ''; }
+      function errMsg(res) {
+        const code = res && res.code;
+        const server = jp(res && res.message);
+        if (server) return server;
+        return ERR[code] || 'うまくいきませんでした。時間をおいてもう一度';
+      }
+      // 応答は { ok, res, message, unknown(通信が切れて結果が分からない) }
+      async function call(action, payload) {
+        try {
+          const res = await Kawabata.apiCall(action, payload || {}, { auth: 'staff' });
+          if (res && res.status === 'success') return { ok: true, res: res };
+          if (res && (res.code === 'AUTH_REQUIRED' || res.code === 'SESSION_EXPIRED')) forgetData();
+          return { ok: false, res: res || {}, message: errMsg(res) };
+        } catch (e) {
+          return { ok: false, res: {}, unknown: true, message: jp(e && e.message) || NETWORK_MSG };
+        }
+      }
+      // 認証が切れたら、画面に出していた取引先の情報を消す
+      function forgetData() {
+        state.allowed = false;
+        ['today', 'apply', 'customers'].forEach(k => { state[k].data = null; state[k].error = ''; });
+        state.drafts = {}; state.openKey = null; state.edit = null;
+        $('apply-count').textContent = '';
+        $('view-apply').innerHTML = ''; $('cust-list').innerHTML = ''; $('view-today').innerHTML = '';
+        showGate('<div class="empty-icon">🔐</div><div>ログインすると表示されます</div><button type="button" class="btn btn-wide" id="gate-login">ログイン</button>');
+      }
+
+      function showGate(html) {
+        const g = $('gate');
+        g.innerHTML = '<div class="empty-state">' + html + '</div>';
+        g.hidden = false;
+        TABS.forEach(t => { $('view-' + t).hidden = true; });
+      }
+      function isAdmin(user) {
+        const roles = [].concat((user && user.roles) || [], String((user && user.role) || '').split(/[,、]/));
+        return roles.some(r => String(r).trim() === 'admin');
+      }
+      function onLogin(staffInfo) {
+        const st = Kawabata.currentStaff() || staffInfo || {};
+        $('staff-name').textContent = st.name ? '👤 ' + st.name : '';
+        $('staff-info').hidden = false;
+        if (!isAdmin(st)) {
+          state.allowed = false;
+          showGate('<div class="empty-icon">🚫</div><div>この画面は社長（管理者）だけが使えます。<br>別のアカウントなら、ログアウトしてログインし直してください。</div><a class="btn btn-wide" href="picking.html">出荷の画面へ</a>');
+          return;
+        }
+        state.allowed = true;
+        $('gate').hidden = true;
+        showTab(state.tab);
+        if (state.tab !== 'today') load('today'); // 申請の件数をタブに出す
+      }
+
+      function showTab(tab) {
+        state.tab = tab;
+        TABS.forEach(t => {
+          $('tab-' + t).classList.toggle('active', t === tab);
+          $('tab-' + t).setAttribute('aria-selected', t === tab ? 'true' : 'false');
+          $('view-' + t).hidden = !state.allowed || t !== tab;
+        });
+        try { history.replaceState(null, '', location.pathname + location.search + '#' + tab); } catch (e) {}
+        if (!state.allowed) return;
+        render(tab);
+        if (state[tab].data === null || tab === 'today') load(tab);
+      }
+
+      async function load(tab) {
+        const s = state[tab];
+        if (!state.allowed || s.loading) return;
+        s.loading = true; s.error = '';
+        render(tab);
+        const action = { today: 'getDashboard', apply: 'listApplications', customers: 'listCustomersLite' }[tab];
+        const r = await call(action);
+        s.loading = false;
+        if (!state.allowed) return;
+        if (r.ok) {
+          if (tab === 'today') { s.data = r.res.dashboard || r.res; s.ts = Date.now(); setApplyCount(s.data.applicationsPending); }
+          if (tab === 'apply') { s.data = r.res.applications || []; s.columns = r.res.columns || null; setApplyCount(s.data.length); }
+          if (tab === 'customers') { s.data = r.res.customers || []; s.columns = r.res.columns || null; }
+        } else {
+          s.error = r.message;
+        }
+        render(tab);
+      }
+      function setApplyCount(n) {
+        const v = count(n);
+        $('apply-count').textContent = v > 0 ? ' (' + v + ')' : '';
+      }
+      function render(tab) {
+        if (tab === 'today') renderToday();
+        else if (tab === 'apply') renderApply();
+        else renderCustomers();
+      }
+
+      function loadingHtml() { return '<div class="empty-state"><div class="empty-icon">⏳</div><div>読み込んでいます...</div></div>'; }
+      function errorHtml(msg, tab) {
+        return '<div class="empty-state" role="alert"><div class="empty-icon">⚠️</div><div>読み込めませんでした</div><div>' + esc(msg) +
+          '</div><button type="button" class="btn btn-wide" data-reload="' + tab + '">もう一度</button></div>';
+      }
+      // データが残っているときの読み込み失敗は、上に帯で出す
+      function staleNote(s, tab) {
+        if (!s.error) return '';
+        return '<div class="note bad" role="alert">最新を取得できませんでした。' + esc(s.error) +
+          '<div class="actions"><button type="button" class="btn btn-sub" data-reload="' + tab + '">もう一度</button></div></div>';
+      }
+
+      // ---- 今日 ----
+      function count(v) {
+        if (Array.isArray(v)) return v.length;
+        const n = Number(v);
+        return isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      }
+      function fmtTime(v) {
+        if (!v) return '';
+        const d = new Date(typeof v === 'number' ? v : String(v).replace(/^(\d{4})\/(\d\d?)\/(\d\d?)/, '$1/$2/$3'));
+        if (isNaN(d.getTime())) return String(v);
+        return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      }
+      const CARDS = [
+        ['unshippedToday', '今日の未出荷', 'picking.html', '出荷の画面へ'],
+        ['unshipped', '未出荷の注文', 'picking.html', '出荷の画面へ'],
+        ['noticeUndelivered', 'LINE通知が未達', 'picking.html?filter=notice', '出荷の画面へ'],
+        ['askPending', '金額未定（ASK）', 'picking.html?filter=ask', '金額を入れる'],
+        ['applicationsPending', '取引の申請', '#apply', '承認する'],
+        ['requestsNew', '新しい採集依頼', 'boat.html', '依頼を見る'],
+        ['approveNoticeMissed', '登録完了のLINEが未達（30日）', '#customers', '電話で知らせる'],
+        ['outOfStock', '売り切れの商品', 'stock.html?filter=out', '在庫の画面へ'],
+        ['duplicateIds', 'IDが重なっている商品', 'stock.html?filter=duplicate', '在庫の画面へ'],
+        ['adminNoticeMissed', '届かなかった新着注文の通知', 'picking.html', '注文を確認']
+      ];
+      function renderToday() {
+        const s = state.today, el = $('view-today'), d = s.data;
+        if (!d) { el.innerHTML = s.loading ? loadingHtml() : (s.error ? errorHtml(s.error, 'today') : loadingHtml()); return; }
+        let html = staleNote(s, 'today');
+        (d.configWarnings || []).forEach(w => {
+          const text = typeof w === 'string' ? w : (w && w.message);
+          if (text) html += '<div class="note bad">⚠️ ' + esc(jp(text) || 'シートの設定を確認してください') + '</div>';
+        });
+        const sw = d.switches || {};
+        const stopped = [['notify', 'お客様へのLINE', 'NOTIFY'], ['shipNotify', '出荷のお知らせ', 'SHIP_NOTIFY'], ['adminOrderNotify', '新着注文のお知らせ(社長あて)', 'ADMIN_ORDER_NOTIFY']]
+          .filter(x => sw[x[0]] === false).map(x => x[1]);
+        if (stopped.length) html += '<div class="note warn">停止中: ' + esc(stopped.join('・')) + '（設定で止めています。お客様へは電話で知らせてください）</div>';
+        const q = d.lineQuota;
+        if (q && q.exceeded) html += '<div class="note bad">今月のLINE送信が上限に達しています。お客様へは電話で知らせてください。</div>';
+        else if (q && q.limit > 0 && q.sentThisMonth >= q.limit * 0.6) html += '<div class="note warn">今月のLINE送信 ' + esc(q.sentThisMonth) + ' / ' + esc(q.limit) + ' 通</div>';
+        html += '<div class="dash-grid">' + CARDS.map(c => {
+          const n = count(d[c[0]]);
+          const cls = 'dash-card' + (n === 0 ? ' zero' : (c[0] === 'unshipped' || c[0] === 'outOfStock' ? '' : ' alert'));
+          const inner = '<span class="dash-num">' + n + '</span><span class="dash-label">' + c[1] + '</span><span class="dash-go">' + c[3] + ' ›</span>';
+          return c[2].charAt(0) === '#'
+            ? '<button type="button" class="' + cls + '" data-key="' + c[0] + '" data-tab="' + c[2].slice(1) + '">' + inner + '</button>'
+            : '<a class="' + cls + '" data-key="' + c[0] + '" href="' + c[2] + '">' + inner + '</a>';
+        }).join('') + '</div>';
+        const bt = d.lastBackupAt ? new Date(typeof d.lastBackupAt === 'number' ? d.lastBackupAt : String(d.lastBackupAt).replace(/-/g, '/').replace('T', ' ').replace(/(\.\d+)?(Z|\+.*)$/, '')).getTime() : NaN;
+        const old = !d.lastBackupAt || (isFinite(bt) && Date.now() - bt > 48 * 3600 * 1000);
+        html += '<div class="note ' + (old ? 'warn' : 'info') + '" style="margin-top:10px;">バックアップ: ' +
+          (d.lastBackupAt ? '最後にできたのは ' + esc(fmtTime(d.lastBackupAt)) : 'まだ記録がありません') +
+          (old ? '（毎日のバックアップの設定を確認してください）' : '') + '</div>';
+        const be = String(d.lastBackupError || '').trim();
+        if (be) {
+          const when = (be.match(/^(\d\d)\/(\d\d) (\d\d:\d\d)/) || []);
+          html += '<div class="note bad" role="alert">前回のバックアップが失敗しました' + (when.length ? '（' + Number(when[1]) + '月' + Number(when[2]) + '日 ' + esc(when[3]) + '）' : '') +
+            '。システム担当に連絡してください</div>';
+        }
+        if (s.ts) html += '<div class="count-line">' + (s.loading ? '読み込んでいます...' : esc(fmtTime(s.ts)) + ' 時点') + '</div>';
+        el.innerHTML = html;
+      }
+
+      // 採集依頼のカードから洋上の画面を開くときは、洋上の画面を開く(M14。既読は洋上の画面が付ける)
+      let goingRequests = false;
+      async function openRequests(href) {
+        if (goingRequests) return;
+        goingRequests = true;
+        // 既読は洋上の画面が一覧を表示したあとに自分で付ける(ここで先に付けると「新着」の印が消えるため)
+        location.href = href;
+      }
+
+      // 顧客マスタにある列(無い項目は出さない・送らない)
+      function colsOf(s) {
+        const c = s.columns;
+        if (!c) return { categories: true, allowA: false, allowB: false, allowC: false, rate: true, cats: CATEGORIES.slice() };   // 古いサーバー: 前と同じ
+        // cats: 顧客マスタに列がある種類だけ(列の無い種類は保存できないので出さない)
+        const list = Array.isArray(c.categoryList) && c.categoryList.length ? CATEGORIES.filter(x => c.categoryList.indexOf(x) >= 0) : CATEGORIES.slice();
+        return { categories: !!c.categories, allowA: !!c.allowA, allowB: !!c.allowB, allowC: !!c.allowC, rate: !!c.rate, cats: list };
+      }
+      const GROUPS = ['A', 'B', 'C'];
+      function groupChecks(cols, allow) {
+        const gs = GROUPS.filter(g => cols['allow' + g]);
+        if (!gs.length) return '';
+        return '<div class="field"><span class="title">限定商品（IDが A_・B_・C_ の商品）を見せる</span><div class="cats">' + gs.map(g =>
+          '<label class="check"><input type="checkbox" data-f="allow" value="' + g + '"' + (allow[g] ? ' checked' : '') + '>限定' + g + '</label>').join('') + '</div></div>';
+      }
+      function ignoredText(list) {
+        const names = { categories: '注文できる種類', allowA: '限定A', allowB: '限定B', allowC: '限定C' };
+        const t = (list || []).map(x => names[x]).filter(Boolean);
+        return t.length ? '（顧客マスタに列が無いため「' + t.join('・') + '」は保存していません）' : '';
+      }
+      function lineStopped() {
+        const d = state.today.data;
+        if (!d) return false;
+        return (d.switches && d.switches.notify === false) || !!(d.lineQuota && d.lineQuota.exceeded);
+      }
+
+      // ---- 入力の共通部品 ----
+      function parseRate(v) {
+        let s = String(v == null ? '' : v).normalize('NFKC').replace(/\s/g, '');
+        let pct = false;
+        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1); }
+        if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+        let n = parseFloat(s);
+        if (pct) n = n / 100;
+        return (n >= 0.3 && n <= 1.5) ? Math.round(n * 10000) / 10000 : null;
+      }
+      // 送料の入力 → シートに書く文字("1500" / "着払い" / "無料" / "")。金額が読めないときは null
+      function shipCell(mode, amount) {
+        if (mode === 'cod') return '着払い';
+        if (mode === 'free') return '無料';
+        if (mode !== 'fixed') return '';
+        const s = String(amount || '').normalize('NFKC').replace(/[\s,円¥]/g, '');
+        return /^\d{1,7}$/.test(s) && Number(s) > 0 ? String(Number(s)) : null;
+      }
+      function shipText(mode, fee) {
+        if (mode === 'fixed') return Number(fee).toLocaleString('ja-JP') + '円';
+        if (mode === 'cod') return '着払い';
+        if (mode === 'free') return '無料';
+        return '未定（別途ご連絡）';
+      }
+      function shipFields(mode, amount) {
+        const opt = [['fixed', '金額を指定'], ['cod', '着払い'], ['free', '無料'], ['unset', '未定（別途ご連絡）']]
+          .map(o => '<option value="' + o[0] + '"' + (o[0] === mode ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+        return '<div class="ship-row"><select data-f="shipMode" aria-label="送料の区分">' + opt + '</select>' +
+          '<input type="text" inputmode="numeric" data-f="shipAmount" aria-label="送料（円・税抜）" placeholder="例: 1500" value="' + esc(amount) + '"' + (mode === 'fixed' ? '' : ' hidden') + '></div>';
+      }
+      function setFormError(card, msg) {
+        const el = card.querySelector('.form-err');
+        el.textContent = msg || '';
+        el.hidden = !msg;
+      }
+      function setBusy(card, on) {
+        state.busy = on;
+        card.querySelectorAll('button.btn').forEach(b => { b.disabled = on; });
+      }
+
+      // ---- 申請 ----
+      const appRow = (a) => a.applicationRow !== undefined ? a.applicationRow : a.row;
+      const appName = (a) => String(a.name || a.shopName || '（名前なし）');
+      const appId = (a) => appRow(a) + '|' + appName(a);
+      function draftOf(a) {
+        const id = appId(a);
+        if (!state.drafts[id]) state.drafts[id] = { rate: '1', shipMode: 'unset', shipAmount: '', cats: CATEGORIES.slice(), allow: { A: false, B: false, C: false }, rejecting: false, reason: '' };
+        return state.drafts[id];
+      }
+      function renderApply() {
+        const s = state.apply, el = $('view-apply');
+        if (!s.data) { el.innerHTML = s.error && !s.loading ? errorHtml(s.error, 'apply') : loadingHtml(); return; }
+        let html = staleNote(s, 'apply');
+        const cols = colsOf(s);
+        if (!s.data.length) html += '<div class="empty-state"><div class="empty-icon">✅</div><div>審査待ちの申請はありません</div><button type="button" class="btn btn-wide" data-reload="apply">読み直す</button></div>';
+        else if (!cols.rate) html += '<div class="note bad">顧客マスタに「掛率」の見出しが無いため、承認できません。シートの見出しを確認してください</div>';
+        html += s.data.map((a, i) => {
+          const d = draftOf(a);
+          const tel = String(a.phone || '');
+          const telNum = tel.replace(/[^0-9+]/g, '');
+          return '<div class="card app-card" data-i="' + i + '">' +
+            '<div class="card-title">' + esc(appName(a)) + '</div>' +
+            '<div class="card-meta">申請日: ' + esc(a.appliedAt || a.date || '不明') + '</div>' +
+            '<div class="card-meta">住所: ' + esc(a.address || '未記入') + '</div>' +
+            '<div class="card-meta">電話: ' + (telNum ? '<a href="tel:' + esc(telNum) + '">' + esc(tel) + '</a>' : '未記入') + '</div>' +
+            (d.rejecting
+              ? '<div class="field"><label class="title">見送る理由（お客様には送りません）</label><textarea data-f="reason" aria-label="見送る理由" maxlength="200">' + esc(d.reason) + '</textarea></div>' +
+                '<div class="form-err" role="alert" hidden></div>' +
+                '<div class="actions"><button type="button" class="btn btn-sub" data-act="reject-cancel">戻る</button><button type="button" class="btn btn-danger" data-act="reject">見送る</button></div>'
+              : '<div class="field"><label class="title">掛率（0.3〜1.5。定価は1）</label><input type="text" inputmode="decimal" data-f="rate" aria-label="掛率" value="' + esc(d.rate) + '"></div>' +
+                '<div class="field"><span class="title">送料（税抜・1注文あたり）</span>' + shipFields(d.shipMode, d.shipAmount) + '</div>' +
+                (cols.categories
+                  ? '<div class="field"><span class="title">注文できる種類</span><div class="cats">' + cols.cats.map(c =>
+                    '<label class="check"><input type="checkbox" data-f="cat" value="' + c + '"' + (d.cats.indexOf(c) >= 0 ? ' checked' : '') + '>' + c + '</label>').join('') + '</div></div>'
+                  : '<div class="card-meta">顧客マスタに種類の列が無いので、すべての種類を注文できます</div>') +
+                groupChecks(cols, d.allow) +
+                '<div class="form-err" role="alert" hidden></div>' +
+                '<div class="actions"><button type="button" class="btn btn-danger" data-act="reject-open">見送る…</button><button type="button" class="btn btn-primary" data-act="approve"' + (cols.rate ? '' : ' disabled') + '>承認する</button></div>') +
+            '</div>';
+        }).join('');
+        el.innerHTML = html;
+      }
+      function onApplyInput(e) {
+        const f = e.target.dataset.f, card = e.target.closest('.app-card');
+        if (!f || !card) return;
+        const d = draftOf(state.apply.data[Number(card.dataset.i)]);
+        if (f === 'cat') d.cats = Array.from(card.querySelectorAll('input[data-f="cat"]:checked')).map(c => c.value);
+        else if (f === 'allow') d.allow[e.target.value] = e.target.checked;
+        else d[f] = e.target.value;
+        if (f === 'shipMode') card.querySelector('[data-f="shipAmount"]').hidden = e.target.value !== 'fixed';
+        setFormError(card, '');
+      }
+      async function onApplyClick(btn) {
+        const card = btn.closest('.app-card');
+        if (!card || state.busy) return;
+        const a = state.apply.data[Number(card.dataset.i)], d = draftOf(a), act = btn.dataset.act;
+        if (act === 'reject-open' || act === 'reject-cancel') { d.rejecting = act === 'reject-open'; renderApply(); return; }
+        if (act === 'reject') {
+          const reason = d.reason.trim();
+          if (!reason) return setFormError(card, '見送る理由を入れてください');
+          if (!confirm(appName(a) + ' の申請を見送りますか？')) return;
+          await writeApplication(card, a, 'rejectApplication', { applicationRow: appRow(a), appKey: a.appKey, reason: reason });
+          return;
+        }
+        const rate = parseRate(d.rate);
+        if (rate === null) return setFormError(card, '掛率は 0.3〜1.5 の数字で入れてください（例: 0.8）');
+        const ship = shipCell(d.shipMode, d.shipAmount);
+        if (ship === null) return setFormError(card, '送料の金額を1円以上の数字で入れてください');
+        const cols = colsOf(state.apply);
+        const cats = cols.cats.filter(c => d.cats.indexOf(c) >= 0);
+        if (cols.categories && !cats.length) return setFormError(card, '注文できる種類を1つ以上選んでください');
+        const gs = GROUPS.filter(g => cols['allow' + g]);
+        const ok = confirm(appName(a) + ' を取引先として登録しますか？\n\n掛率: ' + rate + '\n送料: ' + shipText(d.shipMode, ship) +
+          (cols.categories ? '\n種類: ' + (cats.length === cols.cats.length ? 'すべて' : cats.join('・')) : '') +
+          (gs.length ? '\n限定商品: ' + (gs.filter(g => d.allow[g]).map(g => '限定' + g).join('・') || 'なし') : '') +
+          '\n\n' + (lineStopped() ? 'LINEは送られません。電話などでお知らせください' : 'お客様に登録完了のLINEを送ります。'));
+        if (!ok) return;
+        const payload = { applicationRow: appRow(a), appKey: a.appKey, rate: rate, shippingCell: ship };
+        if (cols.categories) payload.categories = cats;
+        gs.forEach(g => { payload['allow' + g] = !!d.allow[g]; });
+        await writeApplication(card, a, 'approveCustomer', payload);
+      }
+      async function writeApplication(card, a, action, payload) {
+        setBusy(card, true);
+        const r = await call(action, payload);
+        setBusy(card, false);
+        if (!state.allowed) return;
+        if (r.ok) {
+          delete state.drafts[appId(a)];
+          if (action === 'approveCustomer') {
+            state.customers.data = null;
+            const st = r.res.notifyStatus;
+            const ign = ignoredText(r.res.ignored);
+            if (r.res.notified === false || (st && st !== 'sent' && st !== 'already_sent')) {
+              toast(appName(a) + ' を登録しました。LINEは送られていません。電話などでお知らせください' + ign, { type: 'info', duration: 0 });
+            } else toast(appName(a) + ' を登録しました' + ign, ign ? { type: 'info', duration: 0 } : { type: 'success' });
+          } else toast(appName(a) + ' の申請を見送りました', { type: 'success' });
+          state.apply.data = state.apply.data.filter(x => x !== a);
+          setApplyCount(state.apply.data.length);
+          renderApply();
+          load('apply');
+        } else if (r.unknown || r.res.code === 'NOT_FOUND' || r.res.code === 'CONFLICT' || r.res.code === 'IN_PROGRESS' || (r.res.code === 'BAD_REQUEST' && !a.appKey)) {
+          // 一覧はこのあと自動で読み直すので、「読み直してください」とは言わない(数秒で消える)
+          toast(r.unknown ? '結果が分からなかったので、申請の一覧を読み直しました。一覧で確かめてください' : '申請の一覧が変わっていたので、読み直しました。もう一度確かめてください', { type: 'error' });
+          state.customers.data = null;
+          load('apply');
+        } else {
+          setFormError(card, r.message);
+        }
+      }
+
+      // ---- 取引先 ----
+      // ひらがな・カタカナ、全角・半角、大文字・小文字を区別しない
+      function fold(v) {
+        return String(v || '').normalize('NFKC').toLowerCase().replace(/\s/g, '').replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+      }
+      function original(c) {
+        const mode = ['fixed', 'cod', 'free'].indexOf(c.shippingMode) >= 0 ? c.shippingMode : 'unset';
+        const rate = (c.rate === null || c.rate === undefined || c.rate === '' || !isFinite(Number(c.rate))) ? '' : String(Number(c.rate));
+        const all = colsOf(state.customers).cats;
+        const cats = Array.isArray(c.categories) ? all.filter(x => c.categories.indexOf(x) >= 0) : all.slice();
+        return { rate: rate, shipMode: mode, shipAmount: mode === 'fixed' ? String(c.shippingFee) : '', suspended: !!c.suspended,
+          cats: cats, allow: { A: !!c.allowA, B: !!c.allowB, C: !!c.allowC } };
+      }
+      function catsText(cats) { return cats.length === colsOf(state.customers).cats.length ? 'すべて' : (cats.length ? cats.join('・') : 'なし'); }
+      function allowText(cols, allow) { const gs = GROUPS.filter(g => cols['allow' + g]); return gs.filter(g => allow[g]).map(g => '限定' + g).join('・') || 'なし'; }
+      function sameList(a, b) { return a.length === b.length && a.every(x => b.indexOf(x) >= 0); }
+      function summary(c) {
+        const o = original(c), cols = colsOf(state.customers);
+        return '掛率 ' + (o.rate || '読めません') + '　送料 ' + shipText(o.shipMode, c.shippingFee) +
+          (cols.categories && o.cats.length !== cols.cats.length ? '　種類 ' + catsText(o.cats) : '') +
+          (GROUPS.some(g => cols['allow' + g] && o.allow[g]) ? '　' + allowText(cols, o.allow) : '');
+      }
+      function renderCustomers() {
+        const s = state.customers, note = $('cust-note'), list = $('cust-list'), cnt = $('cust-count');
+        if (!s.data) {
+          note.innerHTML = ''; cnt.textContent = '';
+          list.innerHTML = s.error && !s.loading ? errorHtml(s.error, 'customers') : loadingHtml();
+          return;
+        }
+        note.innerHTML = staleNote(s, 'customers');
+        const q = fold($('cust-search').value);
+        const rows = s.data.filter(c => c.key === state.openKey || !q || fold(c.name).indexOf(q) >= 0);
+        cnt.textContent = s.data.length ? rows.length + ' 件' : '';
+        if (!rows.length) {
+          list.innerHTML = '<div class="empty-state"><div class="empty-icon">🏢</div><div>' + (s.data.length ? '当てはまる取引先がありません。店名の一部で探してください' : '取引先がまだありません') + '</div></div>';
+          return;
+        }
+        list.innerHTML = rows.map(c => {
+          const open = c.key === state.openKey;
+          let html = '<div class="card cust-card' + (c.suspended ? ' suspended' : '') + '" data-key="' + esc(c.key) + '">' +
+            '<button type="button" class="cust-head" data-act="open" aria-expanded="' + open + '"><span><span class="card-title">' + esc(c.name) + '</span>' +
+            (c.suspended ? '<span class="badge-stop">取引停止</span>' : '') + '<span class="card-meta" style="display:block;">' + esc(summary(c)) + '</span></span>' +
+            '<span class="go">' + (open ? '閉じる' : '直す') + '</span></button>';
+          if (open) {
+            const e = state.edit, cols = colsOf(s);
+            html += (cols.rate ? '' : '<div class="note bad">顧客マスタに「掛率」の見出しが無いため、掛率は変えられません</div>') +
+              '<div class="field"><label class="title">掛率（0.3〜1.5）</label><input type="text" inputmode="decimal" data-f="rate" aria-label="掛率" value="' + esc(e.rate) + '"' + (cols.rate ? '' : ' disabled') + '><div class="prev" data-prev="rate"></div></div>' +
+              '<div class="field"><span class="title">送料（税抜・1注文あたり）</span>' + shipFields(e.shipMode, e.shipAmount) + '<div class="prev" data-prev="ship"></div></div>' +
+              (cols.categories ? '<div class="field"><span class="title">注文できる種類</span><div class="cats">' + cols.cats.map(x =>
+                '<label class="check"><input type="checkbox" data-f="cat" value="' + x + '"' + (e.cats.indexOf(x) >= 0 ? ' checked' : '') + '>' + x + '</label>').join('') + '</div><div class="prev" data-prev="cats"></div></div>' : '') +
+              (GROUPS.some(g => cols['allow' + g]) ? groupChecks(cols, e.allow).replace('</div></div>', '</div><div class="prev" data-prev="allow"></div></div>') : '') +
+              '<div class="field"><label class="check"><input type="checkbox" data-f="suspended"' + (e.suspended ? ' checked' : '') + '>取引停止にする（注文できなくなります）</label><div class="prev" data-prev="suspended"></div></div>' +
+              '<div class="form-err" role="alert" hidden></div>' +
+              '<div class="actions"><button type="button" class="btn btn-sub" data-act="reset">元に戻す</button><button type="button" class="btn btn-primary" data-act="save">保存</button></div>';
+          }
+          return html + '</div>';
+        }).join('');
+        updatePrev();
+      }
+      function openCustomer() { return state.customers.data.find(c => c.key === state.openKey); }
+      // 変えた項目(保存で送る分だけ)。入力が正しくないときは { error }
+      function changes(c, e) {
+        const o = original(c), out = {}, lines = [];
+        if (e.rate.trim() !== o.rate) {
+          const rate = parseRate(e.rate);
+          if (rate === null) return { error: '掛率は 0.3〜1.5 の数字で入れてください（例: 0.8）' };
+          if (String(rate) !== o.rate) { out.rate = rate; lines.push('掛率: ' + (o.rate || '読めません') + ' → ' + rate); }
+        }
+        if (e.shipMode !== o.shipMode || (e.shipMode === 'fixed' && e.shipAmount !== o.shipAmount)) {
+          const cell = shipCell(e.shipMode, e.shipAmount);
+          if (cell === null) return { error: '送料の金額を1円以上の数字で入れてください' };
+          if (e.shipMode !== o.shipMode || cell !== o.shipAmount) {
+            out.shippingCell = cell;
+            lines.push('送料: ' + shipText(o.shipMode, c.shippingFee) + ' → ' + shipText(e.shipMode, cell));
+          }
+        }
+        const cols = colsOf(state.customers);
+        if (cols.categories && !sameList(e.cats, o.cats)) {
+          if (!e.cats.length) return { error: '注文できる種類を1つ以上選んでください' };
+          out.categories = cols.cats.filter(x => e.cats.indexOf(x) >= 0);
+          lines.push('種類: ' + catsText(o.cats) + ' → ' + catsText(out.categories));
+        }
+        const gch = GROUPS.filter(g => cols['allow' + g] && e.allow[g] !== o.allow[g]);
+        if (gch.length) {
+          gch.forEach(g => { out['allow' + g] = !!e.allow[g]; });
+          lines.push('限定商品: ' + allowText(cols, o.allow) + ' → ' + allowText(cols, e.allow));
+        }
+        if (e.suspended !== o.suspended) {
+          out.suspended = e.suspended;
+          lines.push('取引: ' + (o.suspended ? '停止' : '通常') + ' → ' + (e.suspended ? '停止' : '通常'));
+        }
+        return { fields: out, lines: lines };
+      }
+      function updatePrev() {
+        const card = $('cust-list').querySelector('[data-f="rate"]');
+        if (!card) return;
+        const root = card.closest('.cust-card'), c = openCustomer(), e = state.edit, o = original(c);
+        const set = (key, changed, text) => {
+          const el = root.querySelector('[data-prev="' + key + '"]');
+          el.textContent = (changed ? '変更前: ' : '今の設定: ') + text;
+          el.classList.toggle('changed', changed);
+        };
+        set('rate', e.rate.trim() !== o.rate, o.rate || '読めません');
+        set('ship', e.shipMode !== o.shipMode || (e.shipMode === 'fixed' && e.shipAmount !== o.shipAmount), shipText(o.shipMode, c.shippingFee));
+        set('suspended', e.suspended !== o.suspended, o.suspended ? '取引停止' : '通常');
+        const cols = colsOf(state.customers);
+        if (root.querySelector('[data-prev="cats"]')) set('cats', !sameList(e.cats, o.cats), catsText(o.cats));
+        if (root.querySelector('[data-prev="allow"]')) set('allow', GROUPS.some(g => cols['allow' + g] && e.allow[g] !== o.allow[g]), allowText(cols, o.allow));
+        const ch = changes(c, e);
+        root.querySelector('[data-act="save"]').disabled = state.busy || (!ch.error && !ch.lines.length);
+      }
+      function isDirty() {
+        if (!state.openKey || !state.customers.data) return false;
+        const c = openCustomer();
+        if (!c) return false;
+        const ch = changes(c, state.edit);
+        return !!(ch.error || ch.lines.length);
+      }
+      function onCustomerInput(ev) {
+        const f = ev.target.dataset.f;
+        if (!f || !state.edit) return;
+        if (f === 'cat') state.edit.cats = colsOf(state.customers).cats.filter(x => Array.from(ev.target.closest('.cust-card').querySelectorAll('input[data-f="cat"]:checked')).some(i => i.value === x));
+        else if (f === 'allow') state.edit.allow = Object.assign({}, state.edit.allow, { [ev.target.value]: ev.target.checked });
+        else state.edit[f] = f === 'suspended' ? ev.target.checked : ev.target.value;
+        const card = ev.target.closest('.cust-card');
+        if (f === 'shipMode') card.querySelector('[data-f="shipAmount"]').hidden = ev.target.value !== 'fixed';
+        setFormError(card, '');
+        updatePrev();
+      }
+      async function onCustomerClick(btn) {
+        const card = btn.closest('.cust-card');
+        if (!card || state.busy) return;
+        const act = btn.dataset.act;
+        if (act === 'open') {
+          if (isDirty() && !confirm('保存していない変更があります。破棄しますか？')) return;
+          const key = card.dataset.key;
+          if (state.openKey === key) { state.openKey = null; state.edit = null; }
+          else {
+            const c = state.customers.data.find(x => x.key === key);
+            state.openKey = key; state.edit = original(c);
+          }
+          renderCustomers();
+          return;
+        }
+        const c = openCustomer();
+        if (act === 'reset') { state.edit = original(c); renderCustomers(); return; }
+        const ch = changes(c, state.edit);
+        if (ch.error) return setFormError(card, ch.error);
+        if (!ch.lines.length) return;
+        if (ch.fields.suspended === true && !confirm(c.name + ' を取引停止にしますか？\nこのお店は注文できなくなります。\n\n' + ch.lines.join('\n'))) return;
+        setBusy(card, true);
+        const r = await call('updateCustomer', Object.assign({ key: c.key }, ch.fields));
+        setBusy(card, false);
+        if (!state.allowed) return;
+        if (r.ok) {
+          const ign = ignoredText(r.res.ignored);
+          toast(c.name + ' を保存しました（' + ch.lines.join('、') + '）' + ign, ign ? { type: 'info', duration: 0 } : { type: 'success', duration: 5000 });
+          if ('categories' in ch.fields) c.categories = ch.fields.categories;
+          GROUPS.forEach(g => { if (('allow' + g) in ch.fields) c['allow' + g] = ch.fields['allow' + g]; });
+          if ('rate' in ch.fields) c.rate = ch.fields.rate;
+          if ('shippingCell' in ch.fields) {
+            c.shippingMode = state.edit.shipMode;
+            c.shippingFee = state.edit.shipMode === 'fixed' ? Number(ch.fields.shippingCell) : 0;
+          }
+          if ('suspended' in ch.fields) c.suspended = ch.fields.suspended;
+          state.openKey = null; state.edit = null;
+          renderCustomers();
+          load('customers');
+        } else if (r.unknown || r.res.code === 'NOT_FOUND' || r.res.code === 'CONFLICT') {
+          // key は行と名前から作るので、ずれたら開き直してもらう
+          toast(r.unknown ? '結果が分からなかったので、取引先の一覧を読み直しました。一覧で確かめてください' : '取引先の一覧が変わっていたので、読み直しました。もう一度開いて直してください', { type: 'error' });
+          state.openKey = null; state.edit = null;
+          renderCustomers();
+          load('customers');
+        } else {
+          updatePrev();
+          setFormError(card, r.message);
+        }
+      }
+
+      window.addEventListener('DOMContentLoaded', () => {
+        TABS.forEach(t => $('tab-' + t).addEventListener('click', () => showTab(t)));
+        $('refresh-btn').addEventListener('click', () => {
+          if (!state.allowed) { if (!localStorage.getItem(Kawabata.Config.STORAGE_KEYS.STAFF_SESSION_TOKEN)) Kawabata.showStaffLoginModal(''); return; }
+          if (state.tab === 'customers' && isDirty()) { toast('先に変更を保存するか、元に戻してください'); return; }
+          load(state.tab);
+        });
+        $('staff-logout-btn').addEventListener('click', () => Kawabata.staffLogout());
+        document.addEventListener('click', (e) => {
+          if (e.target.closest('#gate-login')) { Kawabata.showStaffLoginModal(''); return; }
+          const re = e.target.closest('[data-reload]');
+          if (re) load(re.dataset.reload);
+        });
+        $('view-today').addEventListener('click', (e) => {
+          const rq = e.target.closest('a[data-key="requestsNew"]');
+          if (rq) { e.preventDefault(); openRequests(rq.getAttribute('href')); return; }
+          const b = e.target.closest('[data-tab]');
+          if (b) { state[b.dataset.tab].data = null; showTab(b.dataset.tab); window.scrollTo(0, 0); }
+        });
+        $('view-apply').addEventListener('input', onApplyInput);
+        $('view-apply').addEventListener('change', onApplyInput);
+        $('view-apply').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) onApplyClick(b); });
+        $('cust-search').addEventListener('input', () => { if (state.customers.data) renderCustomers(); });
+        $('cust-list').addEventListener('input', onCustomerInput);
+        $('cust-list').addEventListener('change', onCustomerInput);
+        $('cust-list').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) onCustomerClick(b); });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && state.allowed && state.tab === 'today' && Date.now() - state.today.ts > 60000) load('today');
+        });
+        window.addEventListener('pageshow', (e) => { if (e.persisted && state.allowed && state.tab === 'today') load('today'); });
+        showTab(state.tab);
+        Kawabata.initStaffAuth('admin', onLogin);
+      });
+    })();
+  </script>
+</body>
+</html>

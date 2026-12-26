@@ -1,10 +1,13 @@
 /**
  * =============================================================================
  * 川畑水産 洋上PWA サービスワーカー (sw.js)
- * @version 2.8.1
- * @lastModified 2026-12-13 12:00:00 JST
+ * @version 2.9.2
+ * @lastModified 2026-12-26 21:00:00 JST
  * @modifiedBy Claude
- * @note v2.8.1: 事前取得(install)に必須ファイル(boat.html・common.js・manifest・LIFF SDK)が1つでも失敗したら install を失敗させ、古いSW・古いキャッシュを残す。古いキャッシュは activate で、新しいキャッシュが揃っているのを確かめてから消す。任意のもの(他の画面・アイコン)は失敗しても続行。
+ * @note v2.9.2: 版 2.9.2(キャッシュ名 kawabata-boat-pwa-v2.9.2)。 旧 v2.9.1: 版(キャッシュ名・common.js?v=)のみ更新。
+ *       v2.9.0: HTML を裏で保存するときは、その HTML が読む ?v= 付きの JS/CSS も取り、全部そろったときだけ差し替える。?v= 付きがキャッシュに無ければ、クエリを無視して手元の版を返す。
+ *       LIFF SDK は任意(取れたら入れる)。admin.html を任意の事前取得に追加。
+ *       v2.8.1: 事前取得(install)に必須ファイル(boat.html・common.js・manifest・LIFF SDK)が1つでも失敗したら install を失敗させ、古いSW・古いキャッシュを残す。古いキャッシュは activate で、新しいキャッシュが揃っているのを確かめてから消す。任意のもの(他の画面・アイコン)は失敗しても続行。
  *       v2.8.0: 事前取得から tailwind CDN を外し、index/request/stock も追加(1件ずつ・失敗しても他は入る)。
  *       自サイトの JS/CSS はネットワーク優先(3秒で打ち切ってキャッシュ)、?v= 付きURLはクエリを無視せず保存。
  *       HTMLも3秒で打ち切ってキャッシュを返し、裏で取得を続けて保存。保存するのは同じサイトと LIFF SDK だけ。
@@ -13,14 +16,13 @@
  * =============================================================================
  */
 
-const CACHE_NAME = 'kawabata-boat-pwa-v2.8.1';
+const CACHE_NAME = 'kawabata-boat-pwa-v2.9.2';
 const NETWORK_TIMEOUT_MS = 3000;
 // 必須: どれか1つでも取得できなければ install 失敗(古いSWと古いキャッシュが残る)
 const REQUIRED_URLS = [
   './boat.html',
-  './assets/common.js?v=2.8.1',
-  './manifest.json',
-  'https://static.line-scdn.net/liff/edge/2/sdk.js'
+  './assets/common.js?v=2.9.2',
+  './manifest.json'
 ];
 // 任意: 失敗しても続行
 const OPTIONAL_URLS = [
@@ -29,8 +31,11 @@ const OPTIONAL_URLS = [
   './index.html',
   './request.html',
   './stock.html',
+  './admin.html',
   './assets/icons/icon-192.png'
 ];
+// 任意(他サイト): LINE の SDK。取れないサイト設定でも install は止めない
+const LIFF_SDK_URL = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -40,8 +45,7 @@ self.addEventListener('install', (event) => {
       await Promise.all(REQUIRED_URLS.map(async (url) => {
         const req = new Request(url, { cache: 'reload' });
         const res = await fetch(req);
-        // 他サイト(LIFF SDK)は不透明な応答でも保存できる。それ以外は成功(2xx)だけ
-        if (!res || !(res.ok || res.type === 'opaque')) throw new Error('precache failed: ' + url);
+        if (!res || !res.ok) throw new Error('precache failed: ' + url);
         await cache.put(req, res);
       }));
     } catch (err) {
@@ -54,6 +58,7 @@ self.addEventListener('install', (event) => {
         console.warn('[SW] optional precache skipped:', url, err);
       })
     ));
+    await precacheLiff(cache);
     await self.skipWaiting();
   })());
 });
@@ -81,15 +86,54 @@ function fallbackPageFor(url) {
   return null; // index / request / stock などは別の画面を代わりに出さず、通信エラーのままにする
 }
 
+// LIFF SDK: まず通常の取得、だめなら no-cors(不透明な応答)。どちらもだめなら入れずに進む
+async function precacheLiff(cache) {
+  const tries = [{ cache: 'reload' }, { mode: 'no-cors', cache: 'reload' }];
+  for (const opt of tries) {
+    try {
+      const req = new Request(LIFF_SDK_URL, opt);
+      const res = await fetch(req);
+      if (res && (res.ok || res.type === 'opaque')) { await cache.put(req, res); return; }
+    } catch (err) {
+      console.warn('[SW] LIFF SDK precache skipped:', err);
+    }
+  }
+}
+
+/**
+ * HTML を保存する。その HTML が読む同じサイトの ?v= 付き JS/CSS がキャッシュに無ければ先に取り、
+ * 全部そろったときだけ(JS を入れてから)HTML を差し替える。そろわなければ古い HTML と古い JS の組を残す
+ */
+async function savePage(cacheKey, response) {
+  const cache = await caches.open(CACHE_NAME);
+  const html = await response.clone().text();
+  const re = /<(?:script|link)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"']+\.(?:js|css)\?v=[^"']+)["']/gi;
+  const wanted = [];
+  let m;
+  while ((m = re.exec(html))) {
+    const u = new URL(m[1], cacheKey);
+    if (u.origin === self.location.origin && wanted.indexOf(u.href) < 0) wanted.push(u.href);
+  }
+  const fetched = [];
+  for (const href of wanted) {
+    if (await cache.match(href)) continue;
+    const res = await fetch(href, { cache: 'no-cache' });
+    if (!res || !res.ok) return;
+    fetched.push([href, res]);
+  }
+  for (const [href, res] of fetched) await cache.put(href, res);
+  await cache.put(cacheKey, response);
+}
+
 function isLiffSdk(url) {
   return url.hostname === 'static.line-scdn.net' && url.pathname.startsWith('/liff/');
 }
 
 /**
  * ネットワーク優先。3秒で応答がなければキャッシュを返し、取得は裏で続けて保存する。
- * cacheKey: 保存するときのキー(Request か URL文字列)。lookup: キャッシュ検索の関数。
+ * cacheKey: 保存するときのキー(Request か URL文字列)。lookup: キャッシュ検索の関数。save: 保存のしかた(省略は put)。
  */
-function networkFirst(event, request, cacheKey, lookup, finalFallback) {
+function networkFirst(event, request, cacheKey, lookup, finalFallback, save) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (res) => { if (!settled) { settled = true; resolve(res); } };
@@ -99,10 +143,11 @@ function networkFirst(event, request, cacheKey, lookup, finalFallback) {
       if (cached) done(cached); // キャッシュが無ければネットワークを待ち続ける
     }, NETWORK_TIMEOUT_MS);
 
+    let saving = Promise.resolve();
     const net = fetch(request).then((response) => {
       if (response && response.ok) {
         const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone)).catch(() => {});
+        saving = (save ? save(cacheKey, clone) : caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone))).catch(() => {});
       }
       return response;
     });
@@ -118,7 +163,7 @@ function networkFirst(event, request, cacheKey, lookup, finalFallback) {
     });
 
     // 打ち切ったあとも、取得と保存が終わるまで SW を生かす
-    event.waitUntil(net.catch(() => {}));
+    event.waitUntil(net.then(() => saving).catch(() => {}));
   });
 }
 
@@ -144,17 +189,18 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(
       event, request, key,
       () => caches.match(request, { ignoreSearch: true }),
-      () => { const fb = fallbackPageFor(url); return fb ? caches.match(fb, { ignoreSearch: true }) : null; }
+      () => { const fb = fallbackPageFor(url); return fb ? caches.match(fb, { ignoreSearch: true }) : null; },
+      savePage
     ));
     return;
   }
 
-  // 自サイトの JS/CSS: ネットワーク優先(3秒で打ち切り)。?v= 付きはクエリを無視せずそのまま保存・照合
+  // 自サイトの JS/CSS: ネットワーク優先(3秒で打ち切り)。保存は ?v= ごと。
+  // ?v= 付きがキャッシュに無ければ、クエリを無視して手元の版を返す(古くても、画面が動かないよりよい)
   if (sameOrigin && /\.(js|css)$/i.test(url.pathname)) {
-    const versioned = url.searchParams.has('v');
     event.respondWith(networkFirst(
       event, request, request,
-      () => caches.match(request, { ignoreSearch: !versioned }),
+      async () => (await caches.match(request)) || (await caches.match(request, { ignoreSearch: true })),
       null
     ));
     return;
